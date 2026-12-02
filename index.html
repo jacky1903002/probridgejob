@@ -1,0 +1,1457 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProBridge 專業接案管理平台 | Firebase 即時協作系統</title>
+  <meta name="description" content="ProBridge 專業接案與審核管理平台，支援會員審核、即時資料庫同步、自訂欄位與分頁、一鍵匯入匯出 Excel、高畫質 PNG 與 PDF 報表。" />
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- SheetJS (XLSX) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- html2canvas -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <!-- jsPDF -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <!-- SortableJS (拖曳排序) -->
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f3f4f6;
+    }
+    .drag-handle {
+      cursor: grab;
+    }
+    .drag-handle:active {
+      cursor: grabbing;
+    }
+    .sortable-ghost {
+      opacity: 0.45;
+      background-color: #e0e7ff !important;
+    }
+    /* 自訂捲軸 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
+
+  <!-- 頂部導覽與狀態列 -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <!-- 品牌與系統名稱 (管理者可雙擊或點擊編輯按鈕修改) -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-indigo-500 flex items-center justify-center font-bold text-lg shadow">
+          <i class="fa-solid fa-diagram-project"></i>
+        </div>
+        <div class="flex items-center gap-2">
+          <h1 id="siteTitleDisplay" class="text-lg sm:text-xl font-bold tracking-wide">ProBridge 接案管理平台</h1>
+          <button id="editSiteTitleBtn" onclick="editSiteTitle()" class="hidden text-xs bg-slate-700 hover:bg-slate-600 text-slate-200 px-2 py-1 rounded transition" title="修改平台名稱">
+            <i class="fa-solid fa-pen"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- 即時狀態指示器：連線狀態 & 上次儲存時間 -->
+      <div class="flex items-center gap-3 sm:gap-5 text-xs sm:text-sm">
+        <div class="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-full border border-slate-700">
+          <span id="connDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="connText" class="text-slate-200 font-medium">連線中...</span>
+        </div>
+
+        <div class="hidden md:flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-full border border-slate-700 text-slate-300">
+          <i class="fa-regular fa-clock text-indigo-400"></i>
+          <span>上次儲存：<strong id="lastSavedTime" class="text-white font-mono">尚未變更</strong></span>
+        </div>
+
+        <!-- 使用者資訊與登出 -->
+        <div id="userControls" class="hidden flex items-center gap-3">
+          <div class="text-right hidden sm:block">
+            <div id="currentUserName" class="font-semibold text-sm text-white leading-tight">-</div>
+            <div id="currentUserRoleBadge" class="text-[11px] text-indigo-300">訪客</div>
+          </div>
+          <button onclick="handleLogout()" class="bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 shadow-sm">
+            <i class="fa-solid fa-right-from-bracket"></i>
+            <span>登出</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- 手機版上次儲存時間列 -->
+    <div class="md:hidden bg-slate-800 text-slate-300 text-xs px-4 py-1 flex justify-between items-center border-t border-slate-700">
+      <span><i class="fa-regular fa-clock text-indigo-400 mr-1"></i>上次儲存：<strong id="lastSavedTimeMobile" class="text-white font-mono">尚未變更</strong></span>
+      <span id="mobileRoleBadge" class="text-indigo-300 font-medium"></span>
+    </div>
+  </header>
+
+  <!-- 全域提示訊息 Toast -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- 主內容區 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- 1. 登入 / 註冊區塊 (未登入時顯示) -->
+    <section id="authSection" class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
+      <div class="bg-gradient-to-r from-indigo-600 to-blue-600 px-6 py-6 text-white">
+        <h2 class="text-xl font-bold">歡迎使用 ProBridge 接案平台</h2>
+        <p class="text-indigo-100 text-sm mt-1">請登入帳號，或註冊新會員（需管理員審核開通）</p>
+      </div>
+
+      <!-- 切換 Tab -->
+      <div class="grid grid-cols-2 border-b border-slate-200 bg-slate-50 text-sm font-semibold">
+        <button id="tabLoginBtn" onclick="switchAuthTab('login')" class="py-3 text-indigo-600 border-b-2 border-indigo-600 bg-white transition">會員登入</button>
+        <button id="tabRegisterBtn" onclick="switchAuthTab('register')" class="py-3 text-slate-500 hover:text-slate-700 transition">註冊新帳號</button>
+      </div>
+
+      <!-- 登入表單 -->
+      <form id="loginForm" onsubmit="handleLogin(event)" class="p-6 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">電子郵件 (Email)</label>
+          <input type="email" id="loginEmail" required placeholder="name@example.com" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">密碼</label>
+          <input type="password" id="loginPassword" required placeholder="請輸入密碼" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+        </div>
+        <button type="submit" id="loginSubmitBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg shadow transition flex items-center justify-center gap-2">
+          <i class="fa-solid fa-right-to-bracket"></i>
+          <span>登入系統</span>
+        </button>
+      </form>
+
+      <!-- 註冊表單 -->
+      <form id="registerForm" onsubmit="handleRegister(event)" class="hidden p-6 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">真實姓名 <span class="text-rose-500">*</span></label>
+          <input type="text" id="regRealName" required placeholder="請填寫真實姓名（供管理者審核）" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">電子郵件 (Email) <span class="text-rose-500">*</span></label>
+          <input type="email" id="regEmail" required placeholder="name@example.com" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">設定密碼 (至少 6 碼) <span class="text-rose-500">*</span></label>
+          <input type="password" id="regPassword" required minlength="6" placeholder="至少 6 個字元" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">聯絡電話 / LINE ID</label>
+          <input type="text" id="regContact" placeholder="方便發案方與管理者聯繫" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+        </div>
+        <button type="submit" id="regSubmitBtn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-lg shadow transition flex items-center justify-center gap-2">
+          <i class="fa-solid fa-user-plus"></i>
+          <span>送出註冊申請</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- 2. 等待管理者審核畫面 (已註冊但尚未通過審核的一般會員) -->
+    <section id="pendingApprovalSection" class="hidden max-w-lg mx-auto mt-10 bg-white rounded-2xl shadow-lg border border-amber-200 p-8 text-center">
+      <div class="w-16 h-16 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto text-3xl mb-4">
+        <i class="fa-solid fa-user-clock"></i>
+      </div>
+      <h2 class="text-xl font-bold text-slate-800">帳號正在等待管理者審核</h2>
+      <p class="text-slate-600 text-sm mt-2 leading-relaxed">
+        您好，<strong id="pendingUserRealName" class="text-slate-900"></strong>！<br/>
+        您的註冊資料已即時寫入系統，目前狀態為 <span class="px-2 py-0.5 bg-amber-100 text-amber-800 rounded font-semibold">待審核 (Pending)</span>。<br/>
+        最高管理者（<span class="font-mono text-xs">n1693131@gmail.com</span>）審核通過後，畫面將自動解鎖進入平台。
+      </p>
+      <div id="rejectedNotice" class="hidden mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-sm">
+        <i class="fa-solid fa-circle-exclamation mr-1"></i> 您的帳號申請已被管理者駁回，如有疑問請聯繫管理員。
+      </div>
+    </section>
+
+    <!-- 3. 主系統操作區 (最高管理者 & 已核准會員) -->
+    <section id="appDashboardSection" class="hidden space-y-6">
+
+      <!-- 分頁導覽列 (管理者可修改分頁名稱、新增/刪除分頁) -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-2 flex flex-wrap items-center justify-between gap-2">
+        <div id="tabsNavContainer" class="flex flex-wrap items-center gap-1.5">
+          <!-- 動態渲染分頁按鈕 -->
+        </div>
+
+        <div class="flex items-center gap-2">
+          <!-- 管理者專屬：新增自訂資料分頁 -->
+          <button id="addCustomTabBtn" onclick="addNewCustomTab()" class="hidden text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-2 rounded-lg font-semibold transition flex items-center gap-1.5">
+            <i class="fa-solid fa-folder-plus"></i>
+            <span>新增分頁</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 動態分頁內容容器 -->
+      <div id="tabContentArea"></div>
+
+    </section>
+  </main>
+
+  <!-- 頁尾 -->
+  <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500">
+    ProBridge 接案管理平台 &copy; 2026 | Powered by GitHub Pages &amp; Firebase Realtime Database
+  </footer>
+
+  <!-- Firebase SDK (Modular v10.12.2) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics.js";
+    import {
+      getAuth,
+      createUserWithEmailAndPassword,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import {
+      getDatabase,
+      ref,
+      set,
+      get,
+      push,
+      update,
+      remove,
+      onValue,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    // ==========================================
+    // 1. Firebase 設定與初始化 (整合您提供的金鑰)
+    // ==========================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyDYDX6mxk1SOlV_98tGgpDBWKLSf_39Zvk",
+      authDomain: "probridgejob.firebaseapp.com",
+      projectId: "probridgejob",
+      storageBucket: "probridgejob.firebasestorage.app",
+      messagingSenderId: "272524167085",
+      appId: "1:272524167085:web:3875bacea43b6e6ea24324",
+      measurementId: "G-907ZP9TVPL"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    let analytics = null;
+    try { analytics = getAnalytics(app); } catch (e) { console.warn("Analytics skipped:", e); }
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
+    // 最高管理者信箱設定
+    const ADMIN_EMAIL = "n1693131@gmail.com";
+
+    // ==========================================
+    // 2. 全域狀態管理
+    // ==========================================
+    let currentUser = null;
+    let isAdmin = false;
+    let userProfile = null;
+    let activeTabId = "cases";
+    let chartInstances = {};
+
+    // 系統預設結構 (若資料庫為空時自動初始化)
+    const DEFAULT_META = {
+      siteTitle: "ProBridge 接案管理平台",
+      lastSaved: "尚未變更",
+      tabs: {
+        cases: { id: "cases", name: "案件總覽與接單", order: 1, type: "table", isSystem: true },
+        applications: { id: "applications", name: "接單申請紀錄", order: 2, type: "table", isSystem: true },
+        analytics: { id: "analytics", name: "營運數據分析圖表", order: 3, type: "analytics", isSystem: true },
+        members: { id: "members", name: "會員註冊審核", order: 4, type: "members", isSystem: true, adminOnly: true }
+      },
+      columns: {
+        cases: [
+          { key: "code", label: "案件編號" },
+          { key: "title", label: "案件名稱" },
+          { key: "category", label: "專案類別" },
+          { key: "budget", label: "預算金額(TWD)" },
+          { key: "deadline", label: "預計交期" },
+          { key: "status", label: "案件狀態" },
+          { key: "assignee", label: "承接人員" }
+        ],
+        applications: [
+          { key: "appCode", label: "申請單號" },
+          { key: "caseTitle", label: "申請案件" },
+          { key: "applicantName", label: "申請人真實姓名" },
+          { key: "quote", label: "報價金額(TWD)" },
+          { key: "days", label: "預估工期(天)" },
+          { key: "note", label: "提案說明" },
+          { key: "reviewStatus", label: "審核狀態" }
+        ]
+      }
+    };
+
+    // 即時同步的本地快取資料
+    let appState = {
+      meta: JSON.parse(JSON.stringify(DEFAULT_META)),
+      rows: {
+        cases: {},
+        applications: {}
+      },
+      users: {}
+    };
+
+    // ==========================================
+    // 3. 工具函式：Toast 通知、時間格式化、更新儲存時間
+    // ==========================================
+    window.showToast = function (message, type = "info") {
+      const container = document.getElementById("toastContainer");
+      const colors = {
+        success: "bg-emerald-600 text-white",
+        error: "bg-rose-600 text-white",
+        warning: "bg-amber-500 text-white",
+        info: "bg-slate-800 text-white"
+      };
+      const icons = {
+        success: "fa-circle-check",
+        error: "fa-circle-xmark",
+        warning: "fa-triangle-exclamation",
+        info: "fa-circle-info"
+      };
+      const el = document.createElement("div");
+      el.className = `${colors[type] || colors.info} px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2.5 pointer-events-auto transition-all duration-300 transform translate-y-2 opacity-0`;
+      el.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${message}</span>`;
+      container.appendChild(el);
+      requestAnimationFrame(() => {
+        el.classList.remove("translate-y-2", "opacity-0");
+      });
+      setTimeout(() => {
+        el.classList.add("opacity-0", "translate-y-2");
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    };
+
+    function formatNow() {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    }
+
+    async function touchLastSaved() {
+      const timeStr = formatNow();
+      await set(ref(db, "platform/meta/lastSaved"), timeStr);
+    }
+
+    function updateLastSavedUI(timeStr) {
+      const val = timeStr || "尚未變更";
+      document.getElementById("lastSavedTime").textContent = val;
+      document.getElementById("lastSavedTimeMobile").textContent = val;
+    }
+
+    // ==========================================
+    // 4. 即時監聽 Firebase 連線狀態 (.info/connected)
+    // ==========================================
+    const connectedRef = ref(db, ".info/connected");
+    onValue(connectedRef, (snap) => {
+      const dot = document.getElementById("connDot");
+      const text = document.getElementById("connText");
+      if (snap.val() === true) {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]";
+        text.textContent = "已連線 (即時同步)";
+        text.className = "text-emerald-300 font-medium";
+      } else {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping";
+        text.textContent = "離線 / 重新連線中";
+        text.className = "text-rose-300 font-medium";
+      }
+    });
+
+    // ==========================================
+    // 5. 身份驗證：登入、註冊 (含真實姓名)、狀態監聽
+    // ==========================================
+    window.switchAuthTab = function (mode) {
+      const loginForm = document.getElementById("loginForm");
+      const registerForm = document.getElementById("registerForm");
+      const tabLogin = document.getElementById("tabLoginBtn");
+      const tabReg = document.getElementById("tabRegisterBtn");
+
+      if (mode === "login") {
+        loginForm.classList.remove("hidden");
+        registerForm.classList.add("hidden");
+        tabLogin.className = "py-3 text-indigo-600 border-b-2 border-indigo-600 bg-white transition";
+        tabReg.className = "py-3 text-slate-500 hover:text-slate-700 transition";
+      } else {
+        loginForm.classList.add("hidden");
+        registerForm.classList.remove("hidden");
+        tabReg.className = "py-3 text-indigo-600 border-b-2 border-indigo-600 bg-white transition";
+        tabLogin.className = "py-3 text-slate-500 hover:text-slate-700 transition";
+      }
+    };
+
+    window.handleLogin = async function (e) {
+      e.preventDefault();
+      const email = document.getElementById("loginEmail").value.trim();
+      const password = document.getElementById("loginPassword").value;
+      const btn = document.getElementById("loginSubmitBtn");
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>登入中...</span>`;
+
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        showToast("登入成功！", "success");
+      } catch (err) {
+        console.error(err);
+        showToast("登入失敗：" + (err.code || err.message), "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-right-to-bracket"></i><span>登入系統</span>`;
+      }
+    };
+
+    window.handleRegister = async function (e) {
+      e.preventDefault();
+      const realName = document.getElementById("regRealName").value.trim();
+      const email = document.getElementById("regEmail").value.trim();
+      const password = document.getElementById("regPassword").value;
+      const contact = document.getElementById("regContact").value.trim();
+
+      if (!realName) {
+        showToast("請務必填寫真實姓名！", "warning");
+        return;
+      }
+
+      const btn = document.getElementById("regSubmitBtn");
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>註冊資料寫入中...</span>`;
+
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        const uid = cred.user.uid;
+        const isDefaultAdmin = email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+        const profileData = {
+          uid,
+          email,
+          realName,
+          contact: contact || "未填寫",
+          role: isDefaultAdmin ? "admin" : "member",
+          status: isDefaultAdmin ? "approved" : "pending",
+          createdAt: formatNow()
+        };
+
+        await set(ref(db, `platform/users/${uid}`), profileData);
+        await touchLastSaved();
+        showToast(isDefaultAdmin ? "最高管理者帳號建立成功！" : "註冊申請已送出，請等待管理者審核。", "success");
+      } catch (err) {
+        console.error(err);
+        showToast("註冊失敗：" + (err.code || err.message), "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-user-plus"></i><span>送出註冊申請</span>`;
+      }
+    };
+
+    window.handleLogout = async function () {
+      await signOut(auth);
+      showToast("已安全登出系統", "info");
+    };
+
+    // 初始化資料庫預設結構 (僅在首次啟動且無資料時執行)
+    async function ensureInitialDatabaseStructure() {
+      const metaSnap = await get(ref(db, "platform/meta"));
+      if (!metaSnap.exists()) {
+        await set(ref(db, "platform/meta"), DEFAULT_META);
+        // 建立示範案件資料
+        const sampleCases = {
+          case_init_1: {
+            code: "PRJ-2026-001",
+            title: "企業官網 RWD 改版與後台串接",
+            category: "網頁開發",
+            budget: "65000",
+            deadline: "2026-12-31",
+            status: "開放接單",
+            assignee: "待媒合",
+            _order: 1
+          },
+          case_init_2: {
+            code: "PRJ-2026-002",
+            title: "自動化報表 Python 爬蟲腳本",
+            category: "自動化腳本",
+            budget: "28000",
+            deadline: "2026-12-20",
+            status: "開放接單",
+            assignee: "待媒合",
+            _order: 2
+          }
+        };
+        await set(ref(db, "platform/rows/cases"), sampleCases);
+        await touchLastSaved();
+      }
+    }
+
+    // 監聽登入狀態與即時同步資料庫
+    let unsubPlatform = null;
+
+    onAuthStateChanged(auth, async (user) => {
+      if (unsubPlatform) {
+        unsubPlatform();
+        unsubPlatform = null;
+      }
+
+      const authSec = document.getElementById("authSection");
+      const pendingSec = document.getElementById("pendingApprovalSection");
+      const dashSec = document.getElementById("appDashboardSection");
+      const userCtrl = document.getElementById("userControls");
+
+      if (!user) {
+        currentUser = null;
+        isAdmin = false;
+        userProfile = null;
+        authSec.classList.remove("hidden");
+        pendingSec.classList.add("hidden");
+        dashSec.classList.add("hidden");
+        userCtrl.classList.add("hidden");
+        document.getElementById("editSiteTitleBtn").classList.add("hidden");
+        return;
+      }
+
+      currentUser = user;
+      isAdmin = (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+      authSec.classList.add("hidden");
+      userCtrl.classList.remove("hidden");
+
+      // 若是管理者首次登入且尚無 user profile，自動補建並確保平台結構存在
+      await ensureInitialDatabaseStructure();
+      const userRef = ref(db, `platform/users/${user.uid}`);
+      const uSnap = await get(userRef);
+      if (!uSnap.exists()) {
+        const autoProfile = {
+          uid: user.uid,
+          email: user.email,
+          realName: isAdmin ? "最高管理者" : user.email.split("@")[0],
+          contact: "-",
+          role: isAdmin ? "admin" : "member",
+          status: isAdmin ? "approved" : "pending",
+          createdAt: formatNow()
+        };
+        await set(userRef, autoProfile);
+      } else if (isAdmin && uSnap.val().status !== "approved") {
+        await update(userRef, { role: "admin", status: "approved" });
+      }
+
+      // 即時監聽整個 platform 節點
+      const platformRef = ref(db, "platform");
+      unsubPlatform = onValue(platformRef, (snapshot) => {
+        const data = snapshot.val() || {};
+        appState.meta = data.meta ? {
+          siteTitle: data.meta.siteTitle || DEFAULT_META.siteTitle,
+          lastSaved: data.meta.lastSaved || "尚未變更",
+          tabs: data.meta.tabs || DEFAULT_META.tabs,
+          columns: data.meta.columns || DEFAULT_META.columns
+        } : JSON.parse(JSON.stringify(DEFAULT_META));
+
+        appState.rows = data.rows || { cases: {}, applications: {} };
+        appState.users = data.users || {};
+
+        userProfile = appState.users[user.uid] || {
+          realName: isAdmin ? "最高管理者" : user.email,
+          status: isAdmin ? "approved" : "pending"
+        };
+
+        // 更新頂部資訊
+        document.getElementById("siteTitleDisplay").textContent = appState.meta.siteTitle;
+        updateLastSavedUI(appState.meta.lastSaved);
+        document.getElementById("currentUserName").textContent = `${userProfile.realName} (${user.email})`;
+
+        const roleLabel = isAdmin ? "最高管理者 (Admin)" : "已核准會員";
+        document.getElementById("currentUserRoleBadge").textContent = isAdmin ? "最高管理者 (全權限)" : (userProfile.status === "approved" ? "已審核會員" : "待審核會員");
+        document.getElementById("mobileRoleBadge").textContent = roleLabel;
+
+        // 管理者專屬按鈕顯示控制
+        document.getElementById("editSiteTitleBtn").classList.toggle("hidden", !isAdmin);
+        document.getElementById("addCustomTabBtn").classList.toggle("hidden", !isAdmin);
+
+        // 判斷是否通過審核
+        if (!isAdmin && userProfile.status !== "approved") {
+          pendingSec.classList.remove("hidden");
+          dashSec.classList.add("hidden");
+          document.getElementById("pendingUserRealName").textContent = userProfile.realName;
+          document.getElementById("rejectedNotice").classList.toggle("hidden", userProfile.status !== "rejected");
+        } else {
+          pendingSec.classList.add("hidden");
+          dashSec.classList.remove("hidden");
+          renderNavigationTabs();
+          renderActiveTabContent();
+        }
+      });
+    });
+
+    // ==========================================
+    // 6. 管理者權限功能：修改平台名稱、修改分頁名稱、新增/刪除分頁
+    // ==========================================
+    window.editSiteTitle = async function () {
+      if (!isAdmin) return showToast("僅最高管理者可修改平台名稱", "error");
+      const newTitle = prompt("請輸入新的平台名稱：", appState.meta.siteTitle);
+      if (newTitle && newTitle.trim()) {
+        await set(ref(db, "platform/meta/siteTitle"), newTitle.trim());
+        await touchLastSaved();
+        showToast("平台名稱已更新並即時儲存", "success");
+      }
+    };
+
+    window.renameTab = async function (tabId, event) {
+      if (event) event.stopPropagation();
+      if (!isAdmin) return showToast("僅最高管理者可更改分頁名稱", "error");
+      const tab = appState.meta.tabs[tabId];
+      if (!tab) return;
+      const newName = prompt("請輸入新的分頁名稱：", tab.name);
+      if (newName && newName.trim()) {
+        await set(ref(db, `platform/meta/tabs/${tabId}/name`), newName.trim());
+        await touchLastSaved();
+        showToast("分頁名稱已更新", "success");
+      }
+    };
+
+    window.addNewCustomTab = async function () {
+      if (!isAdmin) return showToast("僅最高管理者可新增分頁", "error");
+      const tabName = prompt("請輸入新分頁名稱（例如：報價明細表、客戶名單）：");
+      if (!tabName || !tabName.trim()) return;
+
+      const newTabId = "custom_" + Date.now();
+      const existingCount = Object.keys(appState.meta.tabs || {}).length;
+
+      await set(ref(db, `platform/meta/tabs/${newTabId}`), {
+        id: newTabId,
+        name: tabName.trim(),
+        order: existingCount + 1,
+        type: "table",
+        isSystem: false
+      });
+
+      await set(ref(db, `platform/meta/columns/${newTabId}`), [
+        { key: "col1", label: "項目名稱" },
+        { key: "col2", label: "負責人" },
+        { key: "col3", label: "金額/數值" },
+        { key: "col4", label: "狀態備註" }
+      ]);
+
+      activeTabId = newTabId;
+      await touchLastSaved();
+      showToast(`已新增分頁「${tabName.trim()}」`, "success");
+    };
+
+    window.deleteCustomTab = async function (tabId, event) {
+      if (event) event.stopPropagation();
+      if (!isAdmin) return showToast("僅最高管理者可刪除分頁", "error");
+      const tab = appState.meta.tabs[tabId];
+      if (!tab || tab.isSystem) return showToast("系統核心分頁不可刪除，僅可更名", "warning");
+      if (!confirm(`確定要刪除分頁「${tab.name}」及其所有資料嗎？`)) return;
+
+      await remove(ref(db, `platform/meta/tabs/${tabId}`));
+      await remove(ref(db, `platform/meta/columns/${tabId}`));
+      await remove(ref(db, `platform/rows/${tabId}`));
+      activeTabId = "cases";
+      await touchLastSaved();
+      showToast("分頁已刪除", "info");
+    };
+
+    // 渲染分頁按鈕
+    function renderNavigationTabs() {
+      const container = document.getElementById("tabsNavContainer");
+      const tabsObj = appState.meta.tabs || {};
+      const sortedTabs = Object.values(tabsObj).sort((a, b) => (a.order || 99) - (b.order || 99));
+
+      // 若目前 activeTabId 不存在或非管理者試圖看 adminOnly 分頁，切回 cases
+      if (!tabsObj[activeTabId] || (tabsObj[activeTabId].adminOnly && !isAdmin)) {
+        activeTabId = "cases";
+      }
+
+      container.innerHTML = sortedTabs
+        .filter(t => !t.adminOnly || isAdmin)
+        .map(tab => {
+          const isActive = tab.id === activeTabId;
+          const pendingUsersCount = tab.id === "members"
+            ? Object.values(appState.users || {}).filter(u => u.status === "pending").length
+            : 0;
+
+          return `
+            <div onclick="selectTab('${tab.id}')" class="group cursor-pointer select-none px-3.5 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition ${
+              isActive
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }">
+              <span>${escapeHtml(tab.name)}</span>
+              ${pendingUsersCount > 0 ? `<span class="bg-rose-500 text-white text-[11px] px-1.5 py-0.5 rounded-full leading-none">${pendingUsersCount}</span>` : ""}
+              ${isAdmin ? `
+                <button onclick="renameTab('${tab.id}', event)" class="opacity-70 hover:opacity-100 text-xs px-1 rounded ${isActive ? 'hover:bg-indigo-500' : 'hover:bg-slate-200'}" title="修改分頁名稱">
+                  <i class="fa-solid fa-pen"></i>
+                </button>
+                ${!tab.isSystem ? `
+                  <button onclick="deleteCustomTab('${tab.id}', event)" class="opacity-70 hover:opacity-100 text-xs px-1 rounded text-rose-300 hover:text-rose-100" title="刪除自訂分頁">
+                    <i class="fa-solid fa-trash"></i>
+                  </button>
+                ` : ""}
+              ` : ""}
+            </div>
+          `;
+        }).join("");
+    }
+
+    window.selectTab = function (tabId) {
+      activeTabId = tabId;
+      renderNavigationTabs();
+      renderActiveTabContent();
+    };
+
+    // ==========================================
+    // 7. 分頁內容渲染引擎 (資料表 / 圖表分析 / 會員審核)
+    // ==========================================
+    function renderActiveTabContent() {
+      const container = document.getElementById("tabContentArea");
+      const tab = appState.meta.tabs[activeTabId];
+      if (!tab) return;
+
+      if (tab.type === "members") {
+        renderMembersApprovalTab(container, tab);
+      } else if (tab.type === "analytics") {
+        renderAnalyticsTab(container, tab);
+      } else {
+        renderDataTableTab(container, tab);
+      }
+    }
+
+    // ------------------------------------------
+    // 7A. 通用資料表分頁 (支援即時編輯、Excel 匯入匯出、PNG/PDF 匯出、管理者欄位更名與列別增刪拖曳)
+    // ------------------------------------------
+    function renderDataTableTab(container, tab) {
+      const tabId = tab.id;
+      const columns = appState.meta.columns[tabId] || [];
+      const rowsMap = (appState.rows && appState.rows[tabId]) || {};
+      const rowsList = Object.entries(rowsMap)
+        .map(([rowId, rowData]) => ({ id: rowId, ...rowData }))
+        .sort((a, b) => (a._order || 0) - (b._order || 0));
+
+      container.innerHTML = `
+        <div id="exportTarget_${tabId}" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <!-- 分頁工具列 -->
+          <div class="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-lg font-bold text-slate-800">${escapeHtml(tab.name)}</h2>
+                <span class="text-xs bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full font-semibold">共 ${rowsList.length} 筆資料</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">
+                ${isAdmin
+                  ? "管理者模式：可點擊欄位標題修改名稱、拖曳左側把手調整順序、新增/刪除列別與欄位。"
+                  : "一般會員模式：可直接點擊「申請接單」或編輯自己送出的提案內容，所有變更即時儲存。"}
+              </p>
+            </div>
+
+            <!-- 功能按鈕群 (Excel 匯入/匯出 + 高畫質 PNG/PDF + 新增列別) -->
+            <div class="flex flex-wrap items-center gap-2" data-html2canvas-ignore="true">
+              <!-- 一鍵匯入 Excel -->
+              <label class="cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-import"></i>
+                <span>匯入 Excel</span>
+                <input type="file" accept=".xlsx,.xls,.csv" onchange="importExcelToTab('${tabId}', event)" class="hidden" />
+              </label>
+
+              <!-- 一鍵匯出 Excel -->
+              <button onclick="exportTabToExcel('${tabId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>匯出 Excel</span>
+              </button>
+
+              <!-- 專屬高畫質 PNG 匯出 -->
+              <button onclick="exportElementToPNG('exportTarget_${tabId}', '${tab.name}')" class="bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-image"></i>
+                <span>高畫質 PNG</span>
+              </button>
+
+              <!-- 專屬高畫質 PDF 匯出 -->
+              <button onclick="exportElementToPDF('exportTarget_${tabId}', '${tab.name}')" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-pdf"></i>
+                <span>匯出 PDF</span>
+              </button>
+
+              <!-- 管理者專屬：新增欄位 / 新增列別 -->
+              ${isAdmin ? `
+                <button onclick="addColumnToTab('${tabId}')" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-table-columns"></i>
+                  <span>新增欄位</span>
+                </button>
+                <button onclick="addRowToTab('${tabId}')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-plus"></i>
+                  <span>新增列別</span>
+                </button>
+              ` : (tabId === "applications" ? `
+                <button onclick="addRowToTab('applications')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-paper-plane"></i>
+                  <span>送出新接單申請</span>
+                </button>
+              ` : "")}
+            </div>
+          </div>
+
+          <!-- 響應式資料表格 -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-100 border-b border-slate-200 text-slate-700 text-xs uppercase tracking-wider">
+                  ${isAdmin ? `<th class="py-3 px-3 w-10 text-center" data-html2canvas-ignore="true">排序</th>` : ""}
+                  <th class="py-3 px-3 w-12 text-center">#</th>
+                  ${columns.map((col, colIdx) => `
+                    <th class="py-3 px-4 font-bold min-w-[140px]">
+                      <div class="flex items-center justify-between gap-1">
+                        <span>${escapeHtml(col.label)}</span>
+                        ${isAdmin ? `
+                          <div class="flex items-center gap-1" data-html2canvas-ignore="true">
+                            <button onclick="renameColumn('${tabId}', ${colIdx})" class="text-slate-400 hover:text-indigo-600 p-1" title="修改欄位名稱">
+                              <i class="fa-solid fa-pen text-[11px]"></i>
+                            </button>
+                            ${columns.length > 1 ? `
+                              <button onclick="deleteColumn('${tabId}', ${colIdx})" class="text-slate-400 hover:text-rose-600 p-1" title="刪除此欄位">
+                                <i class="fa-solid fa-xmark text-[11px]"></i>
+                              </button>
+                            ` : ""}
+                          </div>
+                        ` : ""}
+                      </div>
+                    </th>
+                  `).join("")}
+                  <th class="py-3 px-4 text-right min-w-[130px]" data-html2canvas-ignore="true">操作</th>
+                </tr>
+              </thead>
+              <tbody id="sortableTbody_${tabId}" class="divide-y divide-slate-200">
+                ${rowsList.length === 0 ? `
+                  <tr>
+                    <td colspan="${columns.length + (isAdmin ? 3 : 2)}" class="py-10 text-center text-slate-400">
+                      目前尚無資料，請點擊上方按鈕新增資料或匯入 Excel。
+                    </td>
+                  </tr>
+                ` : rowsList.map((row, idx) => {
+                  const canEditRow = isAdmin || (tabId === "applications" && row._ownerUid === currentUser.uid && row.reviewStatus !== "核准通過");
+                  return `
+                    <tr data-row-id="${row.id}" class="hover:bg-indigo-50/40 transition">
+                      ${isAdmin ? `
+                        <td class="py-2.5 px-3 text-center text-slate-400 drag-handle" data-html2canvas-ignore="true" title="按住上下拖曳調整順序">
+                          <i class="fa-solid fa-grip-vertical"></i>
+                        </td>
+                      ` : ""}
+                      <td class="py-2.5 px-3 text-center text-xs font-mono text-slate-500">${idx + 1}</td>
+                      ${columns.map(col => {
+                        const cellVal = row[col.key] ?? "";
+                        // 特殊欄位渲染：案件狀態或審核狀態下拉選單
+                        if ((col.key === "reviewStatus" || col.key === "status") && isAdmin) {
+                          const options = col.key === "reviewStatus"
+                            ? ["待審核", "核准通過", "已駁回"]
+                            : ["開放接單", "進行中", "已結案"];
+                          return `
+                            <td class="py-2 px-4">
+                              <select onchange="updateCellValue('${tabId}', '${row.id}', '${col.key}', this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
+                                ${options.map(opt => `<option value="${opt}" ${cellVal === opt ? "selected" : ""}>${opt}</option>`).join("")}
+                              </select>
+                            </td>
+                          `;
+                        }
+                        if (canEditRow) {
+                          return `
+                            <td class="py-2 px-4">
+                              <input type="text" value="${escapeHtml(String(cellVal))}"
+                                onchange="updateCellValue('${tabId}', '${row.id}', '${col.key}', this.value)"
+                                class="w-full bg-transparent hover:bg-white focus:bg-white px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 outline-none text-sm transition" />
+                            </td>
+                          `;
+                        } else {
+                          return `<td class="py-2.5 px-4 text-slate-700">${renderStatusBadge(col.key, cellVal)}</td>`;
+                        }
+                      }).join("")}
+
+                      <!-- 操作欄 -->
+                      <td class="py-2.5 px-4 text-right whitespace-nowrap" data-html2canvas-ignore="true">
+                        ${!isAdmin && tabId === "cases" && row.status === "開放接單" ? `
+                          <button onclick="quickApplyCase('${row.id}')" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs px-3 py-1.5 rounded-lg font-medium shadow-sm transition">
+                            <i class="fa-solid fa-hand-pointer mr-1"></i>我要接單
+                          </button>
+                        ` : ""}
+                        ${isAdmin ? `
+                          <button onclick="deleteRowFromTab('${tabId}', '${row.id}')" class="text-rose-500 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg text-xs font-medium transition" title="刪除此列">
+                            <i class="fa-solid fa-trash-can"></i> 刪除
+                          </button>
+                        ` : (!isAdmin && tabId === "applications" && row._ownerUid === currentUser.uid && row.reviewStatus === "待審核" ? `
+                          <button onclick="deleteRowFromTab('${tabId}', '${row.id}')" class="text-rose-500 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg text-xs font-medium transition">
+                            撤回申請
+                          </button>
+                        ` : `<span class="text-xs text-slate-400">唯讀</span>`)}
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      // 若為管理者，啟用 SortableJS 列別拖曳排序
+      if (isAdmin && rowsList.length > 0) {
+        const tbody = document.getElementById(`sortableTbody_${tabId}`);
+        if (tbody) {
+          new Sortable(tbody, {
+            handle: ".drag-handle",
+            animation: 150,
+            ghostClass: "sortable-ghost",
+            onEnd: async function () {
+              const trs = Array.from(tbody.querySelectorAll("tr[data-row-id]"));
+              const updates = {};
+              trs.forEach((tr, index) => {
+                const rId = tr.getAttribute("data-row-id");
+                updates[`platform/rows/${tabId}/${rId}/_order`] = index + 1;
+              });
+              await update(ref(db), updates);
+              await touchLastSaved();
+              showToast("列別順序已即時更新並儲存", "success");
+            }
+          });
+        }
+      }
+    }
+
+    function renderStatusBadge(key, val) {
+      const str = escapeHtml(String(val || "-"));
+      if (key === "reviewStatus" || key === "status") {
+        if (str === "核准通過" || str === "開放接單") {
+          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">${str}</span>`;
+        }
+        if (str === "待審核" || str === "進行中") {
+          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">${str}</span>`;
+        }
+        if (str === "已駁回" || str === "已結案") {
+          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">${str}</span>`;
+        }
+      }
+      return str;
+    }
+
+    // 儲存格即時寫入 Firebase Realtime Database
+    window.updateCellValue = async function (tabId, rowId, colKey, newValue) {
+      const col = (appState.meta.columns[tabId] || []).find(c => c.key === colKey);
+      const isRestrictedField = colKey === "reviewStatus" || colKey === "status";
+      if (isRestrictedField && !isAdmin) {
+        return showToast("僅最高管理者可變更審核與案件狀態", "error");
+      }
+
+      await set(ref(db, `platform/rows/${tabId}/${rowId}/${colKey}`), newValue);
+      await touchLastSaved();
+      showToast(`已即時儲存「${col ? col.label : colKey}」`, "success");
+    };
+
+    // 管理者專屬：修改欄位名稱
+    window.renameColumn = async function (tabId, colIdx) {
+      if (!isAdmin) return showToast("僅最高管理者可更改欄位名稱", "error");
+      const cols = [...(appState.meta.columns[tabId] || [])];
+      if (!cols[colIdx]) return;
+      const newLabel = prompt("請輸入新的欄位名稱：", cols[colIdx].label);
+      if (newLabel && newLabel.trim()) {
+        cols[colIdx].label = newLabel.trim();
+        await set(ref(db, `platform/meta/columns/${tabId}`), cols);
+        await touchLastSaved();
+        showToast("欄位名稱已更新", "success");
+      }
+    };
+
+    // 管理者專屬：新增欄位
+    window.addColumnToTab = async function (tabId) {
+      if (!isAdmin) return showToast("僅最高管理者可新增欄位", "error");
+      const label = prompt("請輸入新欄位名稱：");
+      if (!label || !label.trim()) return;
+      const cols = [...(appState.meta.columns[tabId] || [])];
+      cols.push({
+        key: "field_" + Date.now(),
+        label: label.trim()
+      });
+      await set(ref(db, `platform/meta/columns/${tabId}`), cols);
+      await touchLastSaved();
+      showToast(`已新增欄位「${label.trim()}」`, "success");
+    };
+
+    // 管理者專屬：刪除欄位
+    window.deleteColumn = async function (tabId, colIdx) {
+      if (!isAdmin) return showToast("僅最高管理者可刪除欄位", "error");
+      const cols = [...(appState.meta.columns[tabId] || [])];
+      if (cols.length <= 1) return showToast("至少需保留一個欄位", "warning");
+      if (!confirm(`確定要刪除欄位「${cols[colIdx].label}」嗎？`)) return;
+      cols.splice(colIdx, 1);
+      await set(ref(db, `platform/meta/columns/${tabId}`), cols);
+      await touchLastSaved();
+      showToast("欄位已刪除", "info");
+    };
+
+    // 新增列別 (管理者可於任何分頁新增；一般會員僅可於接單申請新增)
+    window.addRowToTab = async function (tabId) {
+      if (!isAdmin && tabId !== "applications") {
+        return showToast("僅最高管理者可在此分頁新增列別", "error");
+      }
+      const cols = appState.meta.columns[tabId] || [];
+      const currentRows = Object.values((appState.rows && appState.rows[tabId]) || {});
+      const nextOrder = currentRows.length + 1;
+
+      const newRow = {
+        _order: nextOrder,
+        _ownerUid: currentUser.uid,
+        _createdAt: formatNow()
+      };
+
+      cols.forEach(col => {
+        if (col.key === "code") newRow[col.key] = `PRJ-${Date.now().toString().slice(-4)}`;
+        else if (col.key === "appCode") newRow[col.key] = `APP-${Date.now().toString().slice(-4)}`;
+        else if (col.key === "applicantName") newRow[col.key] = userProfile.realName;
+        else if (col.key === "status") newRow[col.key] = "開放接單";
+        else if (col.key === "reviewStatus") newRow[col.key] = "待審核";
+        else newRow[col.key] = "";
+      });
+
+      const newRef = push(ref(db, `platform/rows/${tabId}`));
+      await set(newRef, newRow);
+      await touchLastSaved();
+      showToast("已新增一筆列別資料", "success");
+    };
+
+    // 一般會員快速點擊「我要接單」
+    window.quickApplyCase = async function (caseRowId) {
+      const caseObj = appState.rows.cases[caseRowId];
+      if (!caseObj) return;
+      const quote = prompt(`申請接單：【${caseObj.title}】\n請輸入您的報價金額 (TWD)：`, caseObj.budget || "30000");
+      if (quote === null) return;
+      const days = prompt("請輸入預估完成工期 (天數)：", "14");
+      if (days === null) return;
+      const note = prompt("請輸入簡短提案說明或作品集連結：", "具備相關開發經驗，可準時交付。");
+      if (note === null) return;
+
+      const currentApps = Object.values((appState.rows && appState.rows.applications) || {});
+      const appData = {
+        appCode: `APP-${Date.now().toString().slice(-5)}`,
+        caseTitle: `${caseObj.code || ""} ${caseObj.title || ""}`.trim(),
+        applicantName: userProfile.realName,
+        quote: quote.trim(),
+        days: days.trim(),
+        note: note.trim(),
+        reviewStatus: "待審核",
+        _order: currentApps.length + 1,
+        _ownerUid: currentUser.uid,
+        _createdAt: formatNow()
+      };
+
+      await set(push(ref(db, "platform/rows/applications")), appData);
+      await touchLastSaved();
+      showToast("接單申請已送出！請等待最高管理者審核。", "success");
+      selectTab("applications");
+    };
+
+    // 刪除列別
+    window.deleteRowFromTab = async function (tabId, rowId) {
+      const row = appState.rows[tabId]?.[rowId];
+      if (!row) return;
+      if (!isAdmin && !(tabId === "applications" && row._ownerUid === currentUser.uid && row.reviewStatus === "待審核")) {
+        return showToast("僅最高管理者具備刪除列別權限", "error");
+      }
+      if (!confirm("確定要刪除此筆資料列嗎？")) return;
+      await remove(ref(db, `platform/rows/${tabId}/${rowId}`));
+      await touchLastSaved();
+      showToast("資料列已刪除", "info");
+    };
+
+    // ------------------------------------------
+    // 7B. 營運數據分析圖表分頁 (含高畫質 PNG 與 PDF 匯出)
+    // ------------------------------------------
+    function renderAnalyticsTab(container, tab) {
+      const casesList = Object.values((appState.rows && appState.rows.cases) || {});
+      const appsList = Object.values((appState.rows && appState.rows.applications) || {});
+
+      // 統計數據計算
+      const statusCounts = { "開放接單": 0, "進行中": 0, "已結案": 0 };
+      const categoryBudgets = {};
+      casesList.forEach(c => {
+        const st = c.status || "開放接單";
+        statusCounts[st] = (statusCounts[st] || 0) + 1;
+        const cat = c.category || "未分類";
+        const b = parseFloat(String(c.budget || "0").replace(/[^0-9.]/g, "")) || 0;
+        categoryBudgets[cat] = (categoryBudgets[cat] || 0) + b;
+      });
+
+      const reviewCounts = { "待審核": 0, "核准通過": 0, "已駁回": 0 };
+      appsList.forEach(a => {
+        const rs = a.reviewStatus || "待審核";
+        reviewCounts[rs] = (reviewCounts[rs] || 0) + 1;
+      });
+
+      const totalBudget = Object.values(categoryBudgets).reduce((sum, v) => sum + v, 0);
+
+      container.innerHTML = `
+        <div id="exportTarget_analytics" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800">${escapeHtml(tab.name)}</h2>
+              <p class="text-xs text-slate-500 mt-0.5">即時統計 Firebase 資料庫內之案件預算分佈與接單審核進度</p>
+            </div>
+            <!-- 分析圖表專屬的一鍵匯出高畫質 PNG 及 PDF 按鈕 -->
+            <div class="flex items-center gap-2" data-html2canvas-ignore="true">
+              <button onclick="exportElementToPNG('exportTarget_analytics', '${tab.name}')" class="bg-sky-600 hover:bg-sky-700 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-image"></i>
+                <span>匯出高畫質 PNG</span>
+              </button>
+              <button onclick="exportElementToPDF('exportTarget_analytics', '${tab.name}')" class="bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-pdf"></i>
+                <span>匯出分析 PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- KPI 指標卡片 -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-indigo-50/70 border border-indigo-100 rounded-xl p-4">
+              <div class="text-xs font-semibold text-indigo-600">總案件數量</div>
+              <div class="text-2xl font-bold text-slate-800 mt-1">${casesList.length} <span class="text-xs font-normal text-slate-500">件</span></div>
+            </div>
+            <div class="bg-emerald-50/70 border border-emerald-100 rounded-xl p-4">
+              <div class="text-xs font-semibold text-emerald-600">案件總預算規模</div>
+              <div class="text-2xl font-bold text-slate-800 mt-1">NT$ ${totalBudget.toLocaleString()}</div>
+            </div>
+            <div class="bg-amber-50/70 border border-amber-100 rounded-xl p-4">
+              <div class="text-xs font-semibold text-amber-600">接單申請總數</div>
+              <div class="text-2xl font-bold text-slate-800 mt-1">${appsList.length} <span class="text-xs font-normal text-slate-500">筆</span></div>
+            </div>
+            <div class="bg-sky-50/70 border border-sky-100 rounded-xl p-4">
+              <div class="text-xs font-semibold text-sky-600">已核准接單數</div>
+              <div class="text-2xl font-bold text-slate-800 mt-1">${reviewCounts["核准通過"] || 0} <span class="text-xs font-normal text-slate-500">筆</span></div>
+            </div>
+          </div>
+
+          <!-- 圖表區 -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+              <h3 class="text-sm font-bold text-slate-700 mb-3">各專案類別預算總額 (TWD)</h3>
+              <div class="h-64 relative">
+                <canvas id="budgetByCategoryChart"></canvas>
+              </div>
+            </div>
+            <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+              <h3 class="text-sm font-bold text-slate-700 mb-3">接單申請審核狀態佔比</h3>
+              <div class="h-64 relative">
+                <canvas id="reviewStatusChart"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // 銷毀舊圖表實例避免疊加
+      Object.values(chartInstances).forEach(ch => ch.destroy());
+      chartInstances = {};
+
+      const ctx1 = document.getElementById("budgetByCategoryChart");
+      if (ctx1) {
+        chartInstances.budgetChart = new Chart(ctx1, {
+          type: "bar",
+          data: {
+            labels: Object.keys(categoryBudgets).length ? Object.keys(categoryBudgets) : ["尚無資料"],
+            datasets: [{
+              label: "預算金額 (TWD)",
+              data: Object.keys(categoryBudgets).length ? Object.values(categoryBudgets) : [0],
+              backgroundColor: ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6"],
+              borderRadius: 6
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: { legend: { display: false } }
+          }
+        });
+      }
+
+      const ctx2 = document.getElementById("reviewStatusChart");
+      if (ctx2) {
+        chartInstances.reviewChart = new Chart(ctx2, {
+          type: "doughnut",
+          data: {
+            labels: Object.keys(reviewCounts),
+            datasets: [{
+              data: Object.values(reviewCounts),
+              backgroundColor: ["#f59e0b", "#10b981", "#ef4444"],
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false
+          }
+        });
+      }
+    }
+
+    // ------------------------------------------
+    // 7C. 管理者專屬：會員註冊與真實姓名審核分頁
+    // ------------------------------------------
+    function renderMembersApprovalTab(container, tab) {
+      if (!isAdmin) return;
+      const usersList = Object.values(appState.users || {});
+
+      container.innerHTML = `
+        <div id="exportTarget_members" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="p-5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800">${escapeHtml(tab.name)}</h2>
+              <p class="text-xs text-slate-500 mt-0.5">新註冊使用者必須由最高管理者審核通過後，方可進入平台查看與接單</p>
+            </div>
+            <div class="flex items-center gap-2" data-html2canvas-ignore="true">
+              <button onclick="exportUsersToExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>匯出會員名冊 Excel</span>
+              </button>
+              <button onclick="exportElementToPNG('exportTarget_members', '${tab.name}')" class="bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-image"></i>
+                <span>高畫質 PNG</span>
+              </button>
+              <button onclick="exportElementToPDF('exportTarget_members', '${tab.name}')" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-pdf"></i>
+                <span>匯出 PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-100 border-b border-slate-200 text-slate-700 text-xs uppercase">
+                  <th class="py-3 px-4">真實姓名</th>
+                  <th class="py-3 px-4">電子郵件 (Email)</th>
+                  <th class="py-3 px-4">聯絡方式</th>
+                  <th class="py-3 px-4">註冊時間</th>
+                  <th class="py-3 px-4">帳號狀態</th>
+                  <th class="py-3 px-4 text-right" data-html2canvas-ignore="true">管理者審核操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${usersList.map(u => {
+                  const isSelfAdmin = (u.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
+                  const statusMap = {
+                    approved: `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">已核准開通</span>`,
+                    pending: `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">待審核</span>`,
+                    rejected: `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">已駁回</span>`
+                  };
+                  return `
+                    <tr class="hover:bg-slate-50">
+                      <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(u.realName || "-")}</td>
+                      <td class="py-3 px-4 font-mono text-xs text-slate-600">${escapeHtml(u.email || "-")}</td>
+                      <td class="py-3 px-4 text-slate-600">${escapeHtml(u.contact || "-")}</td>
+                      <td class="py-3 px-4 text-xs text-slate-500">${escapeHtml(u.createdAt || "-")}</td>
+                      <td class="py-3 px-4">${statusMap[u.status] || u.status}</td>
+                      <td class="py-3 px-4 text-right space-x-1.5" data-html2canvas-ignore="true">
+                        ${isSelfAdmin ? `<span class="text-xs font-semibold text-indigo-600">系統最高管理者</span>` : `
+                          <button onclick="setUserApprovalStatus('${u.uid}', 'approved')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded text-xs font-semibold transition">
+                            核准通過
+                          </button>
+                          <button onclick="setUserApprovalStatus('${u.uid}', 'rejected')" class="bg-rose-500 hover:bg-rose-600 text-white px-2.5 py-1 rounded text-xs font-semibold transition">
+                            駁回
+                          </button>
+                        `}
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    window.setUserApprovalStatus = async function (targetUid, newStatus) {
+      if (!isAdmin) return showToast("僅最高管理者可審核會員", "error");
+      await update(ref(db, `platform/users/${targetUid}`), { status: newStatus });
+      await touchLastSaved();
+      showToast(newStatus === "approved" ? "已核准該會員登入權限！" : "已駁回該會員申請", "success");
+    };
+
+    // ==========================================
+    // 8. 一鍵匯入 / 匯出 Excel 功能 (SheetJS)
+    // ==========================================
+    window.exportTabToExcel = function (tabId) {
+      const tab = appState.meta.tabs[tabId];
+      const cols = appState.meta.columns[tabId] || [];
+      const rowsMap = (appState.rows && appState.rows[tabId]) || {};
+      const rowsList = Object.values(rowsMap).sort((a, b) => (a._order || 0) - (b._order || 0));
+
+      const exportData = rowsList.map(r => {
+        const obj = {};
+        cols.forEach(c => {
+          obj[c.label] = r[c.key] ?? "";
+        });
+        return obj;
+      });
+
+      if (exportData.length === 0) {
+        const emptyHeader = {};
+        cols.forEach(c => { emptyHeader[c.label] = ""; });
+        exportData.push(emptyHeader);
+      }
+
+      const ws = XLSX.utils.json_to_sheet(exportData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, (tab?.name || tabId).slice(0, 30));
+      XLSX.writeFile(wb, `${tab?.name || tabId}_${formatNow().slice(0, 10)}.xlsx`);
+      showToast("Excel 檔案匯出成功！", "success");
+    };
+
+    window.exportUsersToExcel = function () {
+      const usersList = Object.values(appState.users || {}).map(u => ({
+        "真實姓名": u.realName || "",
+        "電子郵件": u.email || "",
+        "聯絡方式": u.contact || "",
+        "帳號狀態": u.status || "",
+        "註冊時間": u.createdAt || ""
+      }));
+      const ws = XLSX.utils.json_to_sheet(usersList);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "會員審核名冊");
+      XLSX.writeFile(wb, `會員審核名冊_${formatNow().slice(0, 10)}.xlsx`);
+      showToast("會員名冊 Excel 匯出成功！", "success");
+    };
+
+    window.importExcelToTab = function (tabId, event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!isAdmin && tabId !== "applications") {
+        event.target.value = "";
+        return showToast("僅最高管理者可匯入資料至此分頁", "error");
+      }
+
+      const reader = new FileReader();
+      reader.onload = async function (e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: "array" });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const jsonRows = XLSX.utils.sheet_to_json(firstSheet);
+
+          if (!jsonRows.length) {
+            showToast("Excel 檔案中沒有可匯入的資料列", "warning");
+            return;
+          }
+
+          const cols = appState.meta.columns[tabId] || [];
+          const existingCount = Object.keys((appState.rows && appState.rows[tabId]) || {}).length;
+          const updates = {};
+
+          jsonRows.forEach((excelRow, idx) => {
+            const newKey = push(ref(db, `platform/rows/${tabId}`)).key;
+            const rowPayload = {
+              _order: existingCount + idx + 1,
+              _ownerUid: currentUser.uid,
+              _createdAt: formatNow()
+            };
+            cols.forEach(c => {
+              // 支援以欄位名稱 (label) 或 key 對應匯入
+              const val = excelRow[c.label] !== undefined ? excelRow[c.label] : (excelRow[c.key] ?? "");
+              rowPayload[c.key] = String(val);
+            });
+            updates[`platform/rows/${tabId}/${newKey}`] = rowPayload;
+          });
+
+          await update(ref(db), updates);
+          await touchLastSaved();
+          showToast(`成功從 Excel 匯入 ${jsonRows.length} 筆資料並即時儲存！`, "success");
+        } catch (err) {
+          console.error(err);
+          showToast("Excel 匯入失敗，請確認檔案格式", "error");
+        } finally {
+          event.target.value = "";
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    };
+
+    // ==========================================
+    // 9. 專屬高畫質 PNG (scale: 3) 與 PDF 一鍵匯出
+    // ==========================================
+    window.exportElementToPNG = async function (elementId, titleName) {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      showToast("正在產生高畫質 PNG 圖片，請稍候...", "info");
+      try {
+        const canvas = await html2canvas(el, {
+          scale: 3, // 3倍超高解析度
+          useCORS: true,
+          backgroundColor: "#ffffff"
+        });
+        const link = document.createElement("a");
+        link.download = `${titleName}_${formatNow().slice(0, 10)}.png`;
+        link.href = canvas.toDataURL("image/png", 1.0);
+        link.click();
+        showToast("高畫質 PNG 匯出完成！", "success");
+      } catch (err) {
+        console.error(err);
+        showToast("PNG 匯出失敗", "error");
+      }
+    };
+
+    window.exportElementToPDF = async function (elementId, titleName) {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      showToast("正在產生高畫質 PDF 報表，請稍候...", "info");
+      try {
+        const canvas = await html2canvas(el, {
+          scale: 2.5,
+          useCORS: true,
+          backgroundColor: "#ffffff"
+        });
+        const imgData = canvas.toDataURL("image/png", 1.0);
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? "l" : "p";
+        const pdf = new jsPDF(orientation, "mm", "a4");
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const margin = 10;
+        const usableWidth = pageWidth - margin * 2;
+        const imgHeight = (canvas.height * usableWidth) / canvas.width;
+
+        let heightLeft = imgHeight;
+        let position = margin;
+
+        pdf.addImage(imgData, "PNG", margin, position, usableWidth, imgHeight);
+        heightLeft -= (pageHeight - margin * 2);
+
+        while (heightLeft > 0) {
+          position = heightLeft - imgHeight + margin;
+          pdf.addPage();
+          pdf.addImage(imgData, "PNG", margin, position, usableWidth, imgHeight);
+          heightLeft -= (pageHeight - margin * 2);
+        }
+
+        pdf.save(`${titleName}_${formatNow().slice(0, 10)}.pdf`);
+        showToast("PDF 報表匯出完成！", "success");
+      } catch (err) {
+        console.error(err);
+        showToast("PDF 匯出失敗", "error");
+      }
+    };
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
