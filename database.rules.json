@@ -1,0 +1,32 @@
+{
+  "rules": {
+    "platform": {
+      "meta": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email == 'n1693131@gmail.com'"
+      },
+      "users": {
+        ".read": "auth != null && auth.token.email == 'n1693131@gmail.com'",
+        "$uid": {
+          ".read": "auth != null && (auth.uid == $uid || auth.token.email == 'n1693131@gmail.com')",
+          ".write": "auth != null && (auth.uid == $uid || auth.token.email == 'n1693131@gmail.com')",
+          "status": {
+            ".write": "auth != null && auth.token.email == 'n1693131@gmail.com'"
+          },
+          "role": {
+            ".write": "auth != null && auth.token.email == 'n1693131@gmail.com'"
+          }
+        }
+      },
+      "rows": {
+        ".read": "auth != null && (auth.token.email == 'n1693131@gmail.com' || root.child('platform/users/' + auth.uid + '/status').val() == 'approved')",
+        ".write": "auth != null && auth.token.email == 'n1693131@gmail.com'",
+        "applications": {
+          "$rowId": {
+            ".write": "auth != null && (auth.token.email == 'n1693131@gmail.com' || (root.child('platform/users/' + auth.uid + '/status').val() == 'approved' && ((!data.exists() && newData.child('_ownerUid').val() == auth.uid && newData.child('reviewStatus').val() == '待審核') || (data.exists() && data.child('_ownerUid').val() == auth.uid && data.child('reviewStatus').val() == '待審核' && newData.child('reviewStatus').val() == '待審核'))))"
+          }
+        }
+      }
+    }
+  }
+}
