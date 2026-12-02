@@ -21,9 +21,9 @@
       "rows": {
         ".read": "auth != null && (auth.token.email == 'n1693131@gmail.com' || root.child('platform/users/' + auth.uid + '/status').val() == 'approved')",
         ".write": "auth != null && auth.token.email == 'n1693131@gmail.com'",
-        "applications": {
+        "requests": {
           "$rowId": {
-            ".write": "auth != null && (auth.token.email == 'n1693131@gmail.com' || (root.child('platform/users/' + auth.uid + '/status').val() == 'approved' && ((!data.exists() && newData.child('_ownerUid').val() == auth.uid && newData.child('reviewStatus').val() == '待審核') || (data.exists() && data.child('_ownerUid').val() == auth.uid && data.child('reviewStatus').val() == '待審核' && newData.child('reviewStatus').val() == '待審核'))))"
+            ".write": "auth != null && (auth.token.email == 'n1693131@gmail.com' || (root.child('platform/users/' + auth.uid + '/status').val() == 'approved' && ((!data.exists() && newData.child('_ownerUid').val() == auth.uid && newData.child('orderStatus').val() == '待接單洽談') || (data.exists() && data.child('_ownerUid').val() == auth.uid && data.child('orderStatus').val() == '待接單洽談' && newData.child('orderStatus').val() == '待接單洽談'))))"
           }
         }
       }
