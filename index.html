@@ -182,7 +182,7 @@
     <!-- 3. 主系統操作區 -->
     <section id="appDashboardSection" class="hidden space-y-6">
 
-      <!-- 分頁導覽列 (一般會員僅顯示「提出案件需求」單一分頁；最高管理者顯示完整管理分頁) -->
+      <!-- 分頁導覽列 (一般會員僅顯示「提出需求案件」；最高管理者顯示全部管理分頁與新增分頁按鈕) -->
       <div id="tabsBarWrapper" class="bg-white rounded-xl shadow-sm border border-slate-200 p-2 flex flex-wrap items-center justify-between gap-2">
         <div id="tabsNavContainer" class="flex flex-wrap items-center gap-1.5">
           <!-- 動態渲染分頁按鈕 -->
@@ -261,12 +261,12 @@
     let activeTabId = "requests";
     let chartInstances = {};
 
-    // 系統預設結構 (以「一般會員提出需求 → 管理者接單與營收管理」為核心)
+    // 系統預設結構 (狀態欄位固定支援：待接受、進行中、已交付)
     const DEFAULT_META = {
       siteTitle: "ProBridge 專屬委託接案平台",
       lastSaved: "尚未變更",
       tabs: {
-        requests: { id: "requests", name: "待接單需求總覽", order: 1, type: "table", isSystem: true, memberVisible: true, memberLabel: "提出案件需求" },
+        requests: { id: "requests", name: "待接單需求總覽", order: 1, type: "table", isSystem: true, memberVisible: true, memberLabel: "提出需求案件" },
         revenue: { id: "revenue", name: "營收狀況與接單統計", order: 2, type: "analytics", isSystem: true, adminOnly: true },
         members: { id: "members", name: "會員註冊審核與聯絡名冊", order: 3, type: "members", isSystem: true, adminOnly: true }
       },
@@ -280,7 +280,7 @@
           { key: "description", label: "詳細需求內容" },
           { key: "budget", label: "預算/成交金額(TWD)" },
           { key: "deadline", label: "期望交付日期" },
-          { key: "orderStatus", label: "接單與洽談狀態" }
+          { key: "orderStatus", label: "案件進度狀態" }
         ]
       }
     };
@@ -449,7 +449,7 @@
       showToast("已安全登出系統", "info");
     };
 
-    // 初始化資料庫預設結構 (僅在首次啟動且無資料時執行)
+    // 初始化資料庫預設結構
     async function ensureInitialDatabaseStructure() {
       const metaSnap = await get(ref(db, "platform/meta"));
       if (!metaSnap.exists()) {
@@ -464,7 +464,7 @@
             description: "需要響應式官網設計並串接後台客戶名單通知",
             budget: "55000",
             deadline: "2026-12-30",
-            orderStatus: "待接單洽談",
+            orderStatus: "待接受",
             _order: 1,
             _ownerUid: "system_demo",
             _createdAt: formatNow()
@@ -620,7 +620,7 @@
         { key: "col1", label: "項目名稱" },
         { key: "col2", label: "客戶/對象" },
         { key: "col3", label: "金額(TWD)" },
-        { key: "col4", label: "進度備註" }
+        { key: "orderStatus", label: "案件進度狀態" }
       ]);
 
       activeTabId = newTabId;
@@ -643,7 +643,7 @@
       showToast("分頁已刪除", "info");
     };
 
-    // 渲染分頁按鈕 (一般會員僅看到「提出案件需求」單一分頁；管理者看到全部管理分頁)
+    // 渲染分頁按鈕
     function renderNavigationTabs() {
       const container = document.getElementById("tabsNavContainer");
       const tabsObj = appState.meta.tabs || {};
@@ -663,7 +663,7 @@
       container.innerHTML = visibleTabs.map(tab => {
         const isActive = tab.id === activeTabId;
         const displayLabel = !isAdmin && tab.id === "requests"
-          ? (tab.memberLabel || "提出案件需求")
+          ? "提出需求案件"
           : tab.name;
 
         const pendingUsersCount = isAdmin && tab.id === "members"
@@ -671,7 +671,7 @@
           : 0;
 
         const pendingOrdersCount = isAdmin && tab.id === "requests"
-          ? Object.values((appState.rows && appState.rows.requests) || {}).filter(r => r.orderStatus === "待接單洽談").length
+          ? Object.values((appState.rows && appState.rows.requests) || {}).filter(r => r.orderStatus === "待接受").length
           : 0;
 
         return `
@@ -681,7 +681,7 @@
               : "text-slate-600 hover:bg-slate-100"
           }">
             <span>${escapeHtml(displayLabel)}</span>
-            ${pendingOrdersCount > 0 ? `<span class="bg-amber-500 text-white text-[11px] px-1.5 py-0.5 rounded-full leading-none" title="待接單數量">${pendingOrdersCount}</span>` : ""}
+            ${pendingOrdersCount > 0 ? `<span class="bg-amber-500 text-white text-[11px] px-1.5 py-0.5 rounded-full leading-none" title="待接受案件數">${pendingOrdersCount}</span>` : ""}
             ${pendingUsersCount > 0 ? `<span class="bg-rose-500 text-white text-[11px] px-1.5 py-0.5 rounded-full leading-none" title="待審核會員">${pendingUsersCount}</span>` : ""}
             ${isAdmin ? `
               <button onclick="renameTab('${tab.id}', event)" class="opacity-70 hover:opacity-100 text-xs px-1 rounded ${isActive ? 'hover:bg-indigo-500' : 'hover:bg-slate-200'}" title="修改分頁名稱">
@@ -724,8 +724,14 @@
 
     // ------------------------------------------
     // 7A. 案件需求與資料表分頁
-    // - 一般會員：只看得到「自己提出的需求」，並可使用上方表單快速提出新案件需求，以及 Excel / PNG / PDF 匯出
-    // - 最高管理者：看得到「所有客戶提出的待接單項目」，可直接檢視註冊聯絡方式、點擊「接受接單洽談 / 已成交結案」、修改欄位/分頁名稱、新增/刪除/拖曳列別
+    // - 一般使用者：
+    //   1. 畫面獨立，僅看得到自己提出的案件需求（完全過濾掉其他人的案件）
+    //   2. 僅看得到「提出需求案件」功能與按鈕，完全隱藏匯入/匯出 Excel、PNG、PDF、新增欄位、刪除、拖曳等按鈕
+    //   3. 狀態欄位清楚顯示「待接受」、「進行中」、「已交付」
+    // - 最高管理者：
+    //   1. 看得到所有一般使用者提出的案件需求
+    //   2. 看得到所有功能按鍵（匯入/匯出 Excel、高畫質 PNG、PDF、新增欄位、提出需求案件、刪除、拖曳排序、修改欄位與分頁名稱）
+    //   3. 可直接透過下拉選單或一鍵按鈕切換「待接受」、「進行中」、「已交付」
     // ------------------------------------------
     function renderDataTableTab(container, tab) {
       const tabId = tab.id;
@@ -735,216 +741,169 @@
         .map(([rowId, rowData]) => ({ id: rowId, ...rowData }))
         .sort((a, b) => (a._order || 0) - (b._order || 0));
 
-      // 安全隔離：一般會員僅能查看自己提出的需求，絕不會看到其他客戶的商業需求或別人接單
+      // 獨立視角隔離：一般使用者只能看到自己提出的案件需求
       if (!isAdmin) {
         rowsList = rowsList.filter(r => r._ownerUid === currentUser.uid);
       }
 
-      const pageDisplayTitle = !isAdmin && tabId === "requests" ? (tab.memberLabel || "提出案件需求") : tab.name;
+      const pageDisplayTitle = !isAdmin && tabId === "requests" ? "提出需求案件" : tab.name;
 
       container.innerHTML = `
-        <div class="space-y-6">
-          ${!isAdmin && tabId === "requests" ? `
-            <!-- 一般會員專屬：快速提出案件需求表單 -->
-            <div class="bg-white rounded-2xl shadow-sm border border-indigo-100 overflow-hidden">
-              <div class="bg-gradient-to-r from-indigo-600 to-blue-600 px-5 py-4 text-white flex items-center justify-between">
-                <div>
-                  <h2 class="text-base sm:text-lg font-bold flex items-center gap-2">
-                    <i class="fa-solid fa-file-signature"></i>
-                    <span>提交新案件委託需求</span>
-                  </h2>
-                  <p class="text-xs text-indigo-100 mt-0.5">送出後，最高管理者（n1693131@gmail.com）將立即收到通知並透過您的註冊聯絡方式與您洽談接單細節。</p>
-                </div>
+        <div id="exportTarget_${tabId}" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <!-- 分頁工具列 -->
+          <div class="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-lg font-bold text-slate-800">${escapeHtml(isAdmin ? pageDisplayTitle : "我的需求案件清單")}</h2>
+                <span class="text-xs bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full font-semibold">共 ${rowsList.length} 筆</span>
               </div>
-              <form onsubmit="submitClientRequestForm(event)" class="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">案件需求名稱 <span class="text-rose-500">*</span></label>
-                  <input type="text" id="newReqTitle" required placeholder="例如：企業官網開發 / 自動化工具製作" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">需求類別 <span class="text-rose-500">*</span></label>
-                  <select id="newReqCategory" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
-                    <option value="網站開發">網站開發</option>
-                    <option value="系統與資料庫">系統與資料庫</option>
-                    <option value="自動化腳本">自動化腳本</option>
-                    <option value="UI/UX設計">UI/UX設計</option>
-                    <option value="其他客製委託">其他客製委託</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">預計預算 (TWD) <span class="text-rose-500">*</span></label>
-                  <input type="number" id="newReqBudget" required min="0" placeholder="例如：35000" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">期望交付日期 <span class="text-rose-500">*</span></label>
-                  <input type="date" id="newReqDeadline" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">聯絡方式 (自動帶入註冊資料，可補充)</label>
-                  <input type="text" id="newReqContact" required value="${escapeHtml(userProfile.contact || userProfile.email || "")}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-                </div>
-                <div class="md:col-span-2 lg:col-span-1">
-                  <label class="block text-xs font-bold text-slate-700 mb-1">詳細需求說明 <span class="text-rose-500">*</span></label>
-                  <input type="text" id="newReqDesc" required placeholder="請簡述功能需求、規格或參考網站" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-                </div>
-                <div class="md:col-span-2 lg:col-span-3 flex justify-end pt-1">
-                  <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-2.5 rounded-lg text-sm shadow transition flex items-center gap-2">
-                    <i class="fa-solid fa-paper-plane"></i>
-                    <span>立即送出案件需求</span>
-                  </button>
-                </div>
-              </form>
+              <p class="text-xs text-slate-500 mt-0.5">
+                ${isAdmin
+                  ? "最高管理者模式：可檢視所有會員提出的案件需求、變更狀態（待接受／進行中／已交付）、匯入匯出報表及管理欄位列別。"
+                  : "請點擊右側「提出需求案件」新增委託需求；狀態為「待接受」時可直接點擊表格內容修改，狀態即時同步更新。"}
+              </p>
             </div>
-          ` : ""}
 
-          <!-- 資料明細與匯出區塊 -->
-          <div id="exportTarget_${tabId}" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            <!-- 分頁工具列 -->
-            <div class="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <h2 class="text-lg font-bold text-slate-800">${escapeHtml(isAdmin ? pageDisplayTitle : "我提出的案件需求紀錄")}</h2>
-                  <span class="text-xs bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full font-semibold">共 ${rowsList.length} 筆</span>
-                </div>
-                <p class="text-xs text-slate-500 mt-0.5">
-                  ${isAdmin
-                    ? "管理者接單控制台：檢視所有會員提出的案件與聯絡方式、切換接單/成交狀態（自動計入營收）、修改欄位名稱與拖曳排序。"
-                    : "您可在此追蹤已送出需求的受理狀態；若狀態仍為「待接單洽談」，可直接點擊儲存格修改需求內容。"}
-                </p>
-              </div>
-
-              <!-- 功能按鈕群 (Excel 匯入/匯出 + 高畫質 PNG/PDF + 管理者列別/欄位操作) -->
-              <div class="flex flex-wrap items-center gap-2" data-html2canvas-ignore="true">
-                <!-- 一鍵匯入 Excel -->
+            <!-- 功能按鈕群：最高管理者看得到所有按鍵；一般使用者僅看得到「提出需求案件」按鍵 -->
+            <div class="flex flex-wrap items-center gap-2" data-html2canvas-ignore="true">
+              ${isAdmin ? `
+                <!-- 一鍵匯入 Excel (僅最高管理者可見) -->
                 <label class="cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5">
                   <i class="fa-solid fa-file-import"></i>
                   <span>匯入 Excel</span>
                   <input type="file" accept=".xlsx,.xls,.csv" onchange="importExcelToTab('${tabId}', event)" class="hidden" />
                 </label>
 
-                <!-- 一鍵匯出 Excel -->
+                <!-- 一鍵匯出 Excel (僅最高管理者可見) -->
                 <button onclick="exportTabToExcel('${tabId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-file-excel"></i>
                   <span>匯出 Excel</span>
                 </button>
 
-                <!-- 專屬高畫質 PNG 匯出 -->
+                <!-- 專屬高畫質 PNG 匯出 (僅最高管理者可見) -->
                 <button onclick="exportElementToPNG('exportTarget_${tabId}', '${pageDisplayTitle}')" class="bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-image"></i>
                   <span>高畫質 PNG</span>
                 </button>
 
-                <!-- 專屬高畫質 PDF 匯出 -->
+                <!-- 專屬高畫質 PDF 匯出 (僅最高管理者可見) -->
                 <button onclick="exportElementToPDF('exportTarget_${tabId}', '${pageDisplayTitle}')" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-file-pdf"></i>
                   <span>匯出 PDF</span>
                 </button>
 
-                <!-- 管理者專屬：新增欄位 / 新增列別 -->
-                ${isAdmin ? `
-                  <button onclick="addColumnToTab('${tabId}')" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-table-columns"></i>
-                    <span>新增欄位</span>
-                  </button>
-                  <button onclick="addRowToTab('${tabId}')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-plus"></i>
-                    <span>新增列別</span>
-                  </button>
-                ` : ""}
-              </div>
-            </div>
+                <!-- 新增欄位 (僅最高管理者可見) -->
+                <button onclick="addColumnToTab('${tabId}')" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-table-columns"></i>
+                  <span>新增欄位</span>
+                </button>
+              ` : ""}
 
-            <!-- 響應式資料表格 -->
-            <div class="overflow-x-auto">
-              <table class="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr class="bg-slate-100 border-b border-slate-200 text-slate-700 text-xs uppercase tracking-wider">
-                    ${isAdmin ? `<th class="py-3 px-3 w-10 text-center" data-html2canvas-ignore="true">排序</th>` : ""}
-                    <th class="py-3 px-3 w-12 text-center">#</th>
-                    ${columns.map((col, colIdx) => `
-                      <th class="py-3 px-4 font-bold min-w-[140px]">
-                        <div class="flex items-center justify-between gap-1">
-                          <span>${escapeHtml(col.label)}</span>
-                          ${isAdmin ? `
-                            <div class="flex items-center gap-1" data-html2canvas-ignore="true">
-                              <button onclick="renameColumn('${tabId}', ${colIdx})" class="text-slate-400 hover:text-indigo-600 p-1" title="修改欄位名稱">
-                                <i class="fa-solid fa-pen text-[11px]"></i>
-                              </button>
-                              ${columns.length > 1 ? `
-                                <button onclick="deleteColumn('${tabId}', ${colIdx})" class="text-slate-400 hover:text-rose-600 p-1" title="刪除此欄位">
-                                  <i class="fa-solid fa-xmark text-[11px]"></i>
-                                </button>
-                              ` : ""}
-                            </div>
-                          ` : ""}
-                        </div>
-                      </th>
-                    `).join("")}
-                    ${isAdmin ? `<th class="py-3 px-4 text-right min-w-[170px]" data-html2canvas-ignore="true">管理者接單操作</th>` : ""}
-                  </tr>
-                </thead>
-                <tbody id="sortableTbody_${tabId}" class="divide-y divide-slate-200">
-                  ${rowsList.length === 0 ? `
-                    <tr>
-                      <td colspan="${columns.length + (isAdmin ? 3 : 1)}" class="py-10 text-center text-slate-400">
-                        ${isAdmin ? "目前尚無案件需求資料。" : "您尚未提出任何案件需求，請填寫上方表單送出委託！"}
-                      </td>
-                    </tr>
-                  ` : rowsList.map((row, idx) => {
-                    const canEditRow = isAdmin || (tabId === "requests" && row._ownerUid === currentUser.uid && row.orderStatus === "待接單洽談");
-                    return `
-                      <tr data-row-id="${row.id}" class="hover:bg-indigo-50/40 transition">
+              <!-- 「提出需求案件」按鍵 (原「新增列別」，一般使用者與最高管理者皆可點擊提出需求案件) -->
+              <button onclick="openProposeRequestModal('${tabId}')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-plus"></i>
+                <span>提出需求案件</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 響應式資料表格 -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-100 border-b border-slate-200 text-slate-700 text-xs uppercase tracking-wider">
+                  ${isAdmin ? `<th class="py-3 px-3 w-10 text-center" data-html2canvas-ignore="true">排序</th>` : ""}
+                  <th class="py-3 px-3 w-12 text-center">#</th>
+                  ${columns.map((col, colIdx) => `
+                    <th class="py-3 px-4 font-bold min-w-[140px]">
+                      <div class="flex items-center justify-between gap-1">
+                        <span>${escapeHtml(col.label)}</span>
                         ${isAdmin ? `
-                          <td class="py-2.5 px-3 text-center text-slate-400 drag-handle" data-html2canvas-ignore="true" title="按住上下拖曳調整順序">
-                            <i class="fa-solid fa-grip-vertical"></i>
-                          </td>
+                          <div class="flex items-center gap-1" data-html2canvas-ignore="true">
+                            <button onclick="renameColumn('${tabId}', ${colIdx})" class="text-slate-400 hover:text-indigo-600 p-1" title="修改欄位名稱">
+                              <i class="fa-solid fa-pen text-[11px]"></i>
+                            </button>
+                            ${columns.length > 1 ? `
+                              <button onclick="deleteColumn('${tabId}', ${colIdx})" class="text-slate-400 hover:text-rose-600 p-1" title="刪除此欄位">
+                                <i class="fa-solid fa-xmark text-[11px]"></i>
+                              </button>
+                            ` : ""}
+                          </div>
                         ` : ""}
-                        <td class="py-2.5 px-3 text-center text-xs font-mono text-slate-500">${idx + 1}</td>
-                        ${columns.map(col => {
-                          const cellVal = row[col.key] ?? "";
-                          // 管理者接單狀態下拉選單
-                          if (col.key === "orderStatus" && isAdmin) {
-                            const options = ["待接單洽談", "已接單洽談中", "製作進行中", "已成交結案", "婉拒/取消"];
+                      </div>
+                    </th>
+                  `).join("")}
+                  ${isAdmin ? `<th class="py-3 px-4 text-right min-w-[175px]" data-html2canvas-ignore="true">管理者操作</th>` : ""}
+                </tr>
+              </thead>
+              <tbody id="sortableTbody_${tabId}" class="divide-y divide-slate-200">
+                ${rowsList.length === 0 ? `
+                  <tr>
+                    <td colspan="${columns.length + (isAdmin ? 3 : 1)}" class="py-12 text-center text-slate-400">
+                      ${isAdmin ? "目前尚無任何案件需求資料。" : "您尚未提出任何需求案件，請點擊右上角「提出需求案件」按鈕新增！"}
+                    </td>
+                  </tr>
+                ` : rowsList.map((row, idx) => {
+                  const statusVal = row.orderStatus || "待接受";
+                  const canEditRow = isAdmin || (tabId === "requests" && row._ownerUid === currentUser.uid && statusVal === "待接受");
+                  return `
+                    <tr data-row-id="${row.id}" class="hover:bg-indigo-50/40 transition">
+                      ${isAdmin ? `
+                        <td class="py-2.5 px-3 text-center text-slate-400 drag-handle" data-html2canvas-ignore="true" title="按住上下拖曳調整順序">
+                          <i class="fa-solid fa-grip-vertical"></i>
+                        </td>
+                      ` : ""}
+                      <td class="py-2.5 px-3 text-center text-xs font-mono text-slate-500">${idx + 1}</td>
+                      ${columns.map(col => {
+                        const cellVal = row[col.key] ?? "";
+                        // 案件進度狀態欄位：固定支援「待接受」、「進行中」、「已交付」
+                        if (col.key === "orderStatus") {
+                          if (isAdmin) {
+                            const options = ["待接受", "進行中", "已交付"];
+                            const currentOpt = options.includes(cellVal) ? cellVal : "待接受";
                             return `
                               <td class="py-2 px-4">
                                 <select onchange="updateCellValue('${tabId}', '${row.id}', '${col.key}', this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
-                                  ${options.map(opt => `<option value="${opt}" ${cellVal === opt ? "selected" : ""}>${opt}</option>`).join("")}
+                                  ${options.map(opt => `<option value="${opt}" ${currentOpt === opt ? "selected" : ""}>${opt}</option>`).join("")}
                                 </select>
                               </td>
                             `;
-                          }
-                          if (canEditRow && col.key !== "orderStatus" && col.key !== "reqCode") {
-                            return `
-                              <td class="py-2 px-4">
-                                <input type="text" value="${escapeHtml(String(cellVal))}"
-                                  onchange="updateCellValue('${tabId}', '${row.id}', '${col.key}', this.value)"
-                                  class="w-full bg-transparent hover:bg-white focus:bg-white px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 outline-none text-sm transition" />
-                              </td>
-                            `;
                           } else {
-                            return `<td class="py-2.5 px-4 text-slate-700">${renderStatusBadge(col.key, cellVal)}</td>`;
+                            return `<td class="py-2.5 px-4">${renderStatusBadge("orderStatus", cellVal || "待接受")}</td>`;
                           }
-                        }).join("")}
+                        }
 
-                        <!-- 僅管理者具備刪除與快速接單操作 -->
-                        ${isAdmin ? `
-                          <td class="py-2.5 px-4 text-right whitespace-nowrap space-x-1" data-html2canvas-ignore="true">
-                            ${tabId === "requests" && row.orderStatus === "待接單洽談" ? `
-                              <button onclick="adminAcceptOrder('${row.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition" title="接受此案件並洽談">
-                                <i class="fa-solid fa-handshake"></i> 接受接單
-                              </button>
-                            ` : ""}
-                            <button onclick="deleteRowFromTab('${tabId}', '${row.id}')" class="text-rose-500 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg text-xs font-medium transition" title="刪除此列">
-                              <i class="fa-solid fa-trash-can"></i> 刪除
+                        if (canEditRow && col.key !== "reqCode") {
+                          return `
+                            <td class="py-2 px-4">
+                              <input type="text" value="${escapeHtml(String(cellVal))}"
+                                onchange="updateCellValue('${tabId}', '${row.id}', '${col.key}', this.value)"
+                                class="w-full bg-transparent hover:bg-white focus:bg-white px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 outline-none text-sm transition" />
+                            </td>
+                          `;
+                        } else {
+                          return `<td class="py-2.5 px-4 text-slate-700">${escapeHtml(String(cellVal || "-"))}</td>`;
+                        }
+                      }).join("")}
+
+                      <!-- 僅最高管理者具備「接受案件」與「刪除列別」操作 -->
+                      ${isAdmin ? `
+                        <td class="py-2.5 px-4 text-right whitespace-nowrap space-x-1" data-html2canvas-ignore="true">
+                          ${tabId === "requests" && (statusVal === "待接受" || !row.orderStatus) ? `
+                            <button onclick="adminAcceptOrder('${row.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition" title="接受案件並改為進行中">
+                              <i class="fa-solid fa-handshake"></i> 接受案件
                             </button>
-                          </td>
-                        ` : ""}
-                      </tr>
-                    `;
-                  }).join("")}
-                </tbody>
-              </table>
-            </div>
+                          ` : ""}
+                          <button onclick="deleteRowFromTab('${tabId}', '${row.id}')" class="text-rose-500 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg text-xs font-medium transition" title="刪除此列">
+                            <i class="fa-solid fa-trash-can"></i> 刪除
+                          </button>
+                        </td>
+                      ` : ""}
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
           </div>
         </div>
       `;
@@ -974,33 +933,116 @@
     }
 
     function renderStatusBadge(key, val) {
-      const str = escapeHtml(String(val || "-"));
+      const str = escapeHtml(String(val || "待接受"));
       if (key === "orderStatus") {
-        if (str === "已成交結案") {
-          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">${str}</span>`;
+        if (str === "已交付") {
+          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i>已交付</span>`;
         }
-        if (str === "已接單洽談中" || str === "製作進行中") {
-          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-700">${str}</span>`;
+        if (str === "進行中") {
+          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-700"><i class="fa-solid fa-spinner mr-1"></i>進行中</span>`;
         }
-        if (str === "待接單洽談") {
-          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">${str}</span>`;
-        }
-        if (str === "婉拒/取消") {
-          return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">${str}</span>`;
-        }
+        return `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800"><i class="fa-solid fa-hourglass-half mr-1"></i>待接受</span>`;
       }
       return str;
     }
 
-    // 一般會員送出案件需求表單
-    window.submitClientRequestForm = async function (e) {
+    // ==========================================
+    // 點擊「提出需求案件」按鈕：開啟彈窗表單新增需求案件，狀態自動設為「待接受」
+    // ==========================================
+    window.openProposeRequestModal = function (tabId) {
+      // 若為管理者在自訂分頁點擊，直接新增空白列別並預設狀態為「待接受」
+      if (tabId !== "requests" && isAdmin) {
+        addCustomRowDirectly(tabId);
+        return;
+      }
+
+      const existingModal = document.getElementById("proposeRequestModal");
+      if (existingModal) existingModal.remove();
+
+      const modalHtml = `
+        <div id="proposeRequestModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden animate-fadeIn">
+            <div class="bg-gradient-to-r from-indigo-600 to-blue-600 px-6 py-4 text-white flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <i class="fa-solid fa-file-circle-plus text-lg"></i>
+                <h3 class="text-base sm:text-lg font-bold">提出需求案件</h3>
+              </div>
+              <button onclick="closeProposeRequestModal()" class="text-indigo-100 hover:text-white text-lg">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <form onsubmit="submitProposeRequestModal(event)" class="p-6 space-y-4">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">案件需求名稱 <span class="text-rose-500">*</span></label>
+                <input type="text" id="modalReqTitle" required placeholder="例如：企業形象官網開發 / 自動化工具製作" class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">需求類別 <span class="text-rose-500">*</span></label>
+                  <select id="modalReqCategory" class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
+                    <option value="網站開發">網站開發</option>
+                    <option value="系統與資料庫">系統與資料庫</option>
+                    <option value="自動化腳本">自動化腳本</option>
+                    <option value="UI/UX設計">UI/UX設計</option>
+                    <option value="其他客製委託">其他客製委託</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">預計預算 (TWD) <span class="text-rose-500">*</span></label>
+                  <input type="number" id="modalReqBudget" required min="0" placeholder="例如：35000" class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">期望交付日期 <span class="text-rose-500">*</span></label>
+                  <input type="date" id="modalReqDeadline" required class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">聯絡方式 (電話 / LINE ID) <span class="text-rose-500">*</span></label>
+                  <input type="text" id="modalReqContact" required value="${escapeHtml(userProfile.contact || userProfile.email || "")}" class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">詳細需求說明 <span class="text-rose-500">*</span></label>
+                <textarea id="modalReqDesc" required rows="3" placeholder="請簡述功能需求、規格或參考範例..." class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"></textarea>
+              </div>
+
+              <div class="bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2 text-xs text-amber-800 flex items-center gap-2">
+                <i class="fa-solid fa-circle-info text-amber-600"></i>
+                <span>送出後案件狀態將自動設為 <strong>「待接受」</strong>，最高管理者將透過您的聯絡方式與您洽談。</span>
+              </div>
+
+              <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="closeProposeRequestModal()" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition">取消</button>
+                <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg text-sm font-semibold shadow transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-paper-plane"></i>
+                  <span>確認送出需求</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+      document.body.insertAdjacentHTML("beforeend", modalHtml);
+    };
+
+    window.closeProposeRequestModal = function () {
+      const modal = document.getElementById("proposeRequestModal");
+      if (modal) modal.remove();
+    };
+
+    window.submitProposeRequestModal = async function (e) {
       e.preventDefault();
-      const title = document.getElementById("newReqTitle").value.trim();
-      const category = document.getElementById("newReqCategory").value;
-      const budget = document.getElementById("newReqBudget").value.trim();
-      const deadline = document.getElementById("newReqDeadline").value;
-      const contact = document.getElementById("newReqContact").value.trim();
-      const description = document.getElementById("newReqDesc").value.trim();
+      const title = document.getElementById("modalReqTitle").value.trim();
+      const category = document.getElementById("modalReqCategory").value;
+      const budget = document.getElementById("modalReqBudget").value.trim();
+      const deadline = document.getElementById("modalReqDeadline").value;
+      const contact = document.getElementById("modalReqContact").value.trim();
+      const description = document.getElementById("modalReqDesc").value.trim();
 
       const existingCount = Object.keys((appState.rows && appState.rows.requests) || {}).length;
       const newReqData = {
@@ -1012,7 +1054,7 @@
         description,
         budget,
         deadline,
-        orderStatus: "待接單洽談",
+        orderStatus: "待接受", // 預設顯示「待接受」
         _order: existingCount + 1,
         _ownerUid: currentUser.uid,
         _createdAt: formatNow()
@@ -1020,25 +1062,43 @@
 
       await set(push(ref(db, "platform/rows/requests")), newReqData);
       await touchLastSaved();
-      showToast("案件需求已成功送出！管理者將透過您的聯絡方式與您洽談。", "success");
+      closeProposeRequestModal();
+      showToast("需求案件已成功提出（狀態：待接受）！", "success");
     };
 
-    // 管理者一鍵接受接單並顯示聯絡方式提示
+    async function addCustomRowDirectly(tabId) {
+      const cols = appState.meta.columns[tabId] || [];
+      const currentRows = Object.values((appState.rows && appState.rows[tabId]) || {});
+      const newRow = {
+        _order: currentRows.length + 1,
+        _ownerUid: currentUser.uid,
+        _createdAt: formatNow()
+      };
+      cols.forEach(col => {
+        if (col.key === "orderStatus") newRow[col.key] = "待接受";
+        else newRow[col.key] = "";
+      });
+      await set(push(ref(db, `platform/rows/${tabId}`)), newRow);
+      await touchLastSaved();
+      showToast("已新增一筆需求案件（狀態：待接受）", "success");
+    }
+
+    // 管理者一鍵接受案件（狀態從「待接受」切換為「進行中」）並顯示客戶聯絡資訊
     window.adminAcceptOrder = async function (rowId) {
       if (!isAdmin) return;
       const reqItem = appState.rows.requests?.[rowId];
       if (!reqItem) return;
-      await set(ref(db, `platform/rows/requests/${rowId}/orderStatus`), "已接單洽談中");
+      await set(ref(db, `platform/rows/requests/${rowId}/orderStatus`), "進行中");
       await touchLastSaved();
-      alert(`已接受【${reqItem.title}】！\n\n發案客戶：${reqItem.clientName}\n聯絡方式：${reqItem.clientContact}\n預算金額：NT$ ${reqItem.budget}\n\n請立即透過上述聯絡方式與客戶洽談細節！`);
-      showToast("已更新狀態為「已接單洽談中」", "success");
+      alert(`已接受案件【${reqItem.title}】！\n狀態已更新為「進行中」。\n\n發案客戶：${reqItem.clientName}\n聯絡方式：${reqItem.clientContact}\n預算金額：NT$ ${reqItem.budget}\n\n請立即透過上述聯絡方式與客戶洽談細節！`);
+      showToast("已接受案件，狀態更新為「進行中」", "success");
     };
 
     // 儲存格即時寫入 Firebase Realtime Database
     window.updateCellValue = async function (tabId, rowId, colKey, newValue) {
       const col = (appState.meta.columns[tabId] || []).find(c => c.key === colKey);
       if (colKey === "orderStatus" && !isAdmin) {
-        return showToast("僅最高管理者可變更接單狀態", "error");
+        return showToast("僅最高管理者可變更案件進度狀態", "error");
       }
       await set(ref(db, `platform/rows/${tabId}/${rowId}/${colKey}`), newValue);
       await touchLastSaved();
@@ -1086,30 +1146,6 @@
       showToast("欄位已刪除", "info");
     };
 
-    // 管理者專屬：新增列別
-    window.addRowToTab = async function (tabId) {
-      if (!isAdmin) return showToast("僅最高管理者具備新增列別功能", "error");
-      const cols = appState.meta.columns[tabId] || [];
-      const currentRows = Object.values((appState.rows && appState.rows[tabId]) || {});
-      const nextOrder = currentRows.length + 1;
-
-      const newRow = {
-        _order: nextOrder,
-        _ownerUid: currentUser.uid,
-        _createdAt: formatNow()
-      };
-
-      cols.forEach(col => {
-        if (col.key === "reqCode") newRow[col.key] = `REQ-${Date.now().toString().slice(-4)}`;
-        else if (col.key === "orderStatus") newRow[col.key] = "待接單洽談";
-        else newRow[col.key] = "";
-      });
-
-      await set(push(ref(db, `platform/rows/${tabId}`)), newRow);
-      await touchLastSaved();
-      showToast("已新增一筆列別資料", "success");
-    };
-
     // 管理者專屬：刪除列別
     window.deleteRowFromTab = async function (tabId, rowId) {
       if (!isAdmin) return showToast("僅最高管理者具備刪除列別功能", "error");
@@ -1126,33 +1162,32 @@
       if (!isAdmin) return;
       const reqList = Object.values((appState.rows && appState.rows.requests) || {});
 
-      // 營收與接單指標計算
-      let closedRevenue = 0;      // 已成交結案營收
-      let activePipeline = 0;     // 已接單洽談中/製作中 預計營收
-      let pendingPotential = 0;   // 待接單洽談 潛在商機金額
+      // 營收與接單指標計算 (對應「待接受」、「進行中」、「已交付」)
+      let deliveredRevenue = 0;   // 已交付實收金額
+      let inProgressAmount = 0;   // 進行中案件金額
+      let pendingAmount = 0;      // 待接受案件潛在金額
       const categoryRevenue = {};
       const statusCounts = {
-        "待接單洽談": 0,
-        "已接單洽談中": 0,
-        "製作進行中": 0,
-        "已成交結案": 0,
-        "婉拒/取消": 0
+        "待接受": 0,
+        "進行中": 0,
+        "已交付": 0
       };
 
       reqList.forEach(r => {
-        const st = r.orderStatus || "待接單洽談";
-        statusCounts[st] = (statusCounts[st] || 0) + 1;
+        const rawSt = r.orderStatus || "待接受";
+        const st = statusCounts[rawSt] !== undefined ? rawSt : "待接受";
+        statusCounts[st] += 1;
         const amount = parseFloat(String(r.budget || "0").replace(/[^0-9.]/g, "")) || 0;
         const cat = r.category || "其他客製委託";
 
-        if (st === "已成交結案") {
-          closedRevenue += amount;
+        if (st === "已交付") {
+          deliveredRevenue += amount;
           categoryRevenue[cat] = (categoryRevenue[cat] || 0) + amount;
-        } else if (st === "已接單洽談中" || st === "製作進行中") {
-          activePipeline += amount;
+        } else if (st === "進行中") {
+          inProgressAmount += amount;
           categoryRevenue[cat] = (categoryRevenue[cat] || 0) + amount;
-        } else if (st === "待接單洽談") {
-          pendingPotential += amount;
+        } else {
+          pendingAmount += amount;
         }
       });
 
@@ -1161,7 +1196,7 @@
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div>
               <h2 class="text-lg font-bold text-slate-800">${escapeHtml(tab.name)}</h2>
-              <p class="text-xs text-slate-500 mt-0.5">最高管理者專屬財務與接單儀表板（即時彙整已成交營收、洽談中金額與潛在需求）</p>
+              <p class="text-xs text-slate-500 mt-0.5">最高管理者專屬財務與接單儀表板（即時彙整已交付實收、進行中金額與待接受案件）</p>
             </div>
             <!-- 分析圖表專屬的一鍵匯出高畫質 PNG 及 PDF 按鈕 -->
             <div class="flex items-center gap-2" data-html2canvas-ignore="true">
@@ -1179,16 +1214,16 @@
           <!-- 營收 KPI 指標卡片 -->
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-4">
-              <div class="text-xs font-semibold text-emerald-700">已成交結案實收 (TWD)</div>
-              <div class="text-2xl font-bold text-emerald-900 mt-1">NT$ ${closedRevenue.toLocaleString()}</div>
+              <div class="text-xs font-semibold text-emerald-700">已交付實收營收 (TWD)</div>
+              <div class="text-2xl font-bold text-emerald-900 mt-1">NT$ ${deliveredRevenue.toLocaleString()}</div>
             </div>
             <div class="bg-sky-50/80 border border-sky-200 rounded-xl p-4">
-              <div class="text-xs font-semibold text-sky-700">已接單/製作中金額 (TWD)</div>
-              <div class="text-2xl font-bold text-sky-900 mt-1">NT$ ${activePipeline.toLocaleString()}</div>
+              <div class="text-xs font-semibold text-sky-700">進行中案件金額 (TWD)</div>
+              <div class="text-2xl font-bold text-sky-900 mt-1">NT$ ${inProgressAmount.toLocaleString()}</div>
             </div>
             <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-4">
-              <div class="text-xs font-semibold text-amber-700">待接單潛在商機 (TWD)</div>
-              <div class="text-2xl font-bold text-amber-900 mt-1">NT$ ${pendingPotential.toLocaleString()}</div>
+              <div class="text-xs font-semibold text-amber-700">待接受案件金額 (TWD)</div>
+              <div class="text-2xl font-bold text-amber-900 mt-1">NT$ ${pendingAmount.toLocaleString()}</div>
             </div>
             <div class="bg-indigo-50/80 border border-indigo-200 rounded-xl p-4">
               <div class="text-xs font-semibold text-indigo-700">累計總委託件數</div>
@@ -1199,13 +1234,13 @@
           <!-- 圖表區 -->
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
-              <h3 class="text-sm font-bold text-slate-700 mb-3">各服務類別接單營收分佈 (已接單+已結案 TWD)</h3>
+              <h3 class="text-sm font-bold text-slate-700 mb-3">各服務類別接單營收分佈 (進行中+已交付 TWD)</h3>
               <div class="h-64 relative">
                 <canvas id="revenueByCategoryChart"></canvas>
               </div>
             </div>
             <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
-              <h3 class="text-sm font-bold text-slate-700 mb-3">案件委託接單進度分佈</h3>
+              <h3 class="text-sm font-bold text-slate-700 mb-3">案件進度狀態佔比 (待接受 / 進行中 / 已交付)</h3>
               <div class="h-64 relative">
                 <canvas id="orderStatusChart"></canvas>
               </div>
@@ -1222,7 +1257,7 @@
         chartInstances.revChart = new Chart(ctx1, {
           type: "bar",
           data: {
-            labels: Object.keys(categoryRevenue).length ? Object.keys(categoryRevenue) : ["尚無已接單資料"],
+            labels: Object.keys(categoryRevenue).length ? Object.keys(categoryRevenue) : ["尚無已接受案件"],
             datasets: [{
               label: "營收金額 (TWD)",
               data: Object.keys(categoryRevenue).length ? Object.values(categoryRevenue) : [0],
@@ -1247,7 +1282,7 @@
             labels: Object.keys(statusCounts),
             datasets: [{
               data: Object.values(statusCounts),
-              backgroundColor: ["#f59e0b", "#0ea5e9", "#6366f1", "#10b981", "#ef4444"],
+              backgroundColor: ["#f59e0b", "#0ea5e9", "#10b981"],
               borderWidth: 2
             }]
           },
@@ -1272,7 +1307,7 @@
           <div class="p-5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold text-slate-800">${escapeHtml(tab.name)}</h2>
-              <p class="text-xs text-slate-500 mt-0.5">檢視所有註冊客戶的真實姓名與聯絡方式，審核通過後客戶才可提交案件需求</p>
+              <p class="text-xs text-slate-500 mt-0.5">檢視所有註冊客戶的真實姓名與聯絡方式，審核通過後客戶才可提出需求案件</p>
             </div>
             <div class="flex items-center gap-2" data-html2canvas-ignore="true">
               <button onclick="exportUsersToExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
@@ -1341,21 +1376,18 @@
       if (!isAdmin) return showToast("僅最高管理者可審核會員", "error");
       await update(ref(db, `platform/users/${targetUid}`), { status: newStatus });
       await touchLastSaved();
-      showToast(newStatus === "approved" ? "已核准該會員登入並提交案件需求！" : "已駁回該會員申請", "success");
+      showToast(newStatus === "approved" ? "已核准該會員登入並提出需求案件！" : "已駁回該會員申請", "success");
     };
 
     // ==========================================
-    // 8. 一鍵匯入 / 匯出 Excel 功能 (SheetJS)
+    // 8. 一鍵匯入 / 匯出 Excel 功能 (僅最高管理者可使用)
     // ==========================================
     window.exportTabToExcel = function (tabId) {
+      if (!isAdmin) return showToast("僅最高管理者具備匯出 Excel 權限", "error");
       const tab = appState.meta.tabs[tabId];
       const cols = appState.meta.columns[tabId] || [];
       const rowsMap = (appState.rows && appState.rows[tabId]) || {};
-      let rowsList = Object.values(rowsMap).sort((a, b) => (a._order || 0) - (b._order || 0));
-
-      if (!isAdmin) {
-        rowsList = rowsList.filter(r => r._ownerUid === currentUser.uid);
-      }
+      const rowsList = Object.values(rowsMap).sort((a, b) => (a._order || 0) - (b._order || 0));
 
       const exportData = rowsList.map(r => {
         const obj = {};
@@ -1371,7 +1403,7 @@
         exportData.push(emptyHeader);
       }
 
-      const displayTitle = !isAdmin && tabId === "requests" ? "我提出的案件需求" : (tab?.name || tabId);
+      const displayTitle = tab?.name || tabId;
       const ws = XLSX.utils.json_to_sheet(exportData);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, displayTitle.slice(0, 30));
@@ -1380,6 +1412,7 @@
     };
 
     window.exportUsersToExcel = function () {
+      if (!isAdmin) return;
       const usersList = Object.values(appState.users || {}).map(u => ({
         "真實姓名": u.realName || "",
         "電子郵件": u.email || "",
@@ -1397,6 +1430,10 @@
     window.importExcelToTab = function (tabId, event) {
       const file = event.target.files[0];
       if (!file) return;
+      if (!isAdmin) {
+        event.target.value = "";
+        return showToast("僅最高管理者具備匯入 Excel 權限", "error");
+      }
 
       const reader = new FileReader();
       reader.onload = async function (e) {
@@ -1424,11 +1461,8 @@
             };
             cols.forEach(c => {
               let val = excelRow[c.label] !== undefined ? excelRow[c.label] : (excelRow[c.key] ?? "");
-              if (!isAdmin) {
-                if (c.key === "reqCode" && !val) val = `REQ-${Date.now().toString().slice(-4)}${idx}`;
-                if (c.key === "clientName" && !val) val = userProfile.realName;
-                if (c.key === "clientContact" && !val) val = userProfile.contact;
-                if (c.key === "orderStatus") val = "待接單洽談"; // 防止一般會員自行修改接單狀態
+              if (c.key === "orderStatus" && !["待接受", "進行中", "已交付"].includes(String(val))) {
+                val = "待接受";
               }
               rowPayload[c.key] = String(val);
             });
@@ -1449,9 +1483,10 @@
     };
 
     // ==========================================
-    // 9. 專屬高畫質 PNG (scale: 3) 與 PDF 一鍵匯出
+    // 9. 專屬高畫質 PNG (scale: 3) 與 PDF 一鍵匯出 (僅最高管理者可使用)
     // ==========================================
     window.exportElementToPNG = async function (elementId, titleName) {
+      if (!isAdmin) return showToast("僅最高管理者具備匯出 PNG 權限", "error");
       const el = document.getElementById(elementId);
       if (!el) return;
       showToast("正在產生高畫質 PNG 圖片，請稍候...", "info");
@@ -1473,6 +1508,7 @@
     };
 
     window.exportElementToPDF = async function (elementId, titleName) {
+      if (!isAdmin) return showToast("僅最高管理者具備匯出 PDF 權限", "error");
       const el = document.getElementById(elementId);
       if (!el) return;
       showToast("正在產生高畫質 PDF 報表，請稍候...", "info");
