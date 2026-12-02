@@ -253,7 +253,7 @@
     const ADMIN_EMAIL = "n1693131@gmail.com";
 
     // ==========================================
-    // 2. 全域狀態管理
+    // 2. 全域狀態管理與標準欄位保底定義
     // ==========================================
     let currentUser = null;
     let isAdmin = false;
@@ -261,7 +261,18 @@
     let activeTabId = "requests";
     let chartInstances = {};
 
-    // 系統預設結構 (狀態欄位固定支援：待接受、進行中、已交付)
+    const STANDARD_REQUEST_COLUMNS = [
+      { key: "reqCode", label: "需求單號" },
+      { key: "clientName", label: "發案人真實姓名" },
+      { key: "clientContact", label: "聯絡電話/Line ID" },
+      { key: "title", label: "案件需求名稱" },
+      { key: "category", label: "需求類別" },
+      { key: "description", label: "詳細需求內容" },
+      { key: "budget", label: "預算/成交金額(TWD)" },
+      { key: "deadline", label: "期望交付日期" },
+      { key: "orderStatus", label: "案件進度狀態" }
+    ];
+
     const DEFAULT_META = {
       siteTitle: "ProBridge 專屬委託接案平台",
       lastSaved: "尚未變更",
@@ -271,21 +282,10 @@
         members: { id: "members", name: "會員註冊審核與聯絡名冊", order: 3, type: "members", isSystem: true, adminOnly: true }
       },
       columns: {
-        requests: [
-          { key: "reqCode", label: "需求單號" },
-          { key: "clientName", label: "發案人真實姓名" },
-          { key: "clientContact", label: "聯絡電話/Line ID" },
-          { key: "title", label: "案件需求名稱" },
-          { key: "category", label: "需求類別" },
-          { key: "description", label: "詳細需求內容" },
-          { key: "budget", label: "預算/成交金額(TWD)" },
-          { key: "deadline", label: "期望交付日期" },
-          { key: "orderStatus", label: "案件進度狀態" }
-        ]
+        requests: STANDARD_REQUEST_COLUMNS.map(c => ({ ...c }))
       }
     };
 
-    // 即時同步的本地快取資料
     let appState = {
       meta: JSON.parse(JSON.stringify(DEFAULT_META)),
       rows: {
@@ -293,6 +293,17 @@
       },
       users: {}
     };
+
+    function getColumnsForTab(tabId) {
+      const dbCols = appState.meta?.columns?.[tabId];
+      if (Array.isArray(dbCols) && dbCols.length > 0) {
+        return dbCols;
+      }
+      if (tabId === "requests") {
+        return STANDARD_REQUEST_COLUMNS.map(c => ({ ...c }));
+      }
+      return [];
+    }
 
     // ==========================================
     // 3. 工具函式：Toast 通知、時間格式化、更新儲存時間
@@ -331,8 +342,13 @@
     }
 
     async function touchLastSaved() {
+      if (!isAdmin) return;
       const timeStr = formatNow();
-      await set(ref(db, "platform/meta/lastSaved"), timeStr);
+      try {
+        await set(ref(db, "platform/meta/lastSaved"), timeStr);
+      } catch (e) {
+        console.warn("touchLastSaved skipped:", e);
+      }
     }
 
     function updateLastSavedUI(timeStr) {
@@ -360,7 +376,7 @@
     });
 
     // ==========================================
-    // 5. 身份驗證：登入、註冊 (含真實姓名與聯絡方式)、狀態監聽
+    // 5. 身份驗證：登入、註冊、狀態監聽與穩健資料同步
     // ==========================================
     window.switchAuthTab = function (mode) {
       const loginForm = document.getElementById("loginForm");
@@ -433,7 +449,9 @@
         };
 
         await set(ref(db, `platform/users/${uid}`), profileData);
-        await touchLastSaved();
+        if (isDefaultAdmin) {
+          await touchLastSaved();
+        }
         showToast(isDefaultAdmin ? "最高管理者帳號建立成功！" : "註冊申請已送出，請等待管理者審核開通。", "success");
       } catch (err) {
         console.error(err);
@@ -449,40 +467,79 @@
       showToast("已安全登出系統", "info");
     };
 
-    // 初始化資料庫預設結構
     async function ensureInitialDatabaseStructure() {
-      const metaSnap = await get(ref(db, "platform/meta"));
-      if (!metaSnap.exists()) {
-        await set(ref(db, "platform/meta"), DEFAULT_META);
-        const sampleRequests = {
-          req_init_1: {
-            reqCode: "REQ-2026-001",
-            clientName: "示範客戶（陳先生）",
-            clientContact: "LINE: chen_demo88 / 0912-345-678",
-            title: "企業官網形象改版與預約表單開發",
-            category: "網站開發",
-            description: "需要響應式官網設計並串接後台客戶名單通知",
-            budget: "55000",
-            deadline: "2026-12-30",
-            orderStatus: "待接受",
-            _order: 1,
-            _ownerUid: "system_demo",
-            _createdAt: formatNow()
-          }
-        };
-        await set(ref(db, "platform/rows/requests"), sampleRequests);
-        await touchLastSaved();
+      if (!isAdmin) return;
+      try {
+        const metaSnap = await get(ref(db, "platform/meta"));
+        if (!metaSnap.exists()) {
+          await set(ref(db, "platform/meta"), DEFAULT_META);
+          const sampleRequests = {
+            req_init_1: {
+              reqCode: "REQ-2026-001",
+              clientName: "示範客戶（陳先生）",
+              clientContact: "LINE: chen_demo88 / 0912-345-678",
+              title: "企業官網形象改版與預約表單開發",
+              category: "網站開發",
+              description: "需要響應式官網設計並串接後台客戶名單通知",
+              budget: "55000",
+              deadline: "2026-12-30",
+              orderStatus: "待接受",
+              _order: 1,
+              _ownerUid: "system_demo",
+              _createdAt: formatNow()
+            }
+          };
+          await set(ref(db, "platform/rows/requests"), sampleRequests);
+          await touchLastSaved();
+        }
+      } catch (e) {
+        console.warn("ensureInitialDatabaseStructure skipped:", e);
       }
     }
 
-    // 監聽登入狀態與即時同步資料庫
-    let unsubPlatform = null;
+    let listeners = [];
+
+    function clearListeners() {
+      listeners.forEach(unsub => {
+        try { unsub(); } catch (e) {}
+      });
+      listeners = [];
+    }
+
+    function refreshDashboardView() {
+      const pendingSec = document.getElementById("pendingApprovalSection");
+      const dashSec = document.getElementById("appDashboardSection");
+
+      if (!currentUser || !userProfile) return;
+
+      document.getElementById("siteTitleDisplay").textContent = appState.meta.siteTitle || DEFAULT_META.siteTitle;
+      updateLastSavedUI(appState.meta.lastSaved);
+      document.getElementById("currentUserName").textContent = `${userProfile.realName || currentUser.email} (${currentUser.email})`;
+
+      const roleLabel = isAdmin ? "最高管理者 (接案方)" : "發案客戶會員";
+      document.getElementById("currentUserRoleBadge").textContent = isAdmin
+        ? "最高管理者 (全權限接單)"
+        : (userProfile.status === "approved" ? "已審核發案會員" : "待審核會員");
+      document.getElementById("mobileRoleBadge").textContent = roleLabel;
+
+      document.getElementById("editSiteTitleBtn").classList.toggle("hidden", !isAdmin);
+      document.getElementById("addCustomTabBtn").classList.toggle("hidden", !isAdmin);
+
+      if (!isAdmin && userProfile.status !== "approved") {
+        pendingSec.classList.remove("hidden");
+        dashSec.classList.add("hidden");
+        document.getElementById("pendingUserRealName").textContent = userProfile.realName || currentUser.email;
+        document.getElementById("rejectedNotice").classList.toggle("hidden", userProfile.status !== "rejected");
+      } else {
+        pendingSec.classList.add("hidden");
+        dashSec.classList.remove("hidden");
+        renderNavigationTabs();
+        renderActiveTabContent();
+      }
+    }
 
     onAuthStateChanged(auth, async (user) => {
-      if (unsubPlatform) {
-        unsubPlatform();
-        unsubPlatform = null;
-      }
+      clearListeners();
 
       const authSec = document.getElementById("authSection");
       const pendingSec = document.getElementById("pendingApprovalSection");
@@ -503,14 +560,22 @@
 
       currentUser = user;
       isAdmin = (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
+      activeTabId = "requests";
 
       authSec.classList.add("hidden");
+      pendingSec.classList.add("hidden");
+      dashSec.classList.remove("hidden");
       userCtrl.classList.remove("hidden");
 
-      await ensureInitialDatabaseStructure();
       const userRef = ref(db, `platform/users/${user.uid}`);
-      const uSnap = await get(userRef);
-      if (!uSnap.exists()) {
+      let uSnap;
+      try {
+        uSnap = await get(userRef);
+      } catch (e) {
+        console.warn("Read user profile error:", e);
+      }
+
+      if (!uSnap || !uSnap.exists()) {
         const autoProfile = {
           uid: user.uid,
           email: user.email,
@@ -520,57 +585,81 @@
           status: isAdmin ? "approved" : "pending",
           createdAt: formatNow()
         };
-        await set(userRef, autoProfile);
-      } else if (isAdmin && uSnap.val().status !== "approved") {
-        await update(userRef, { role: "admin", status: "approved" });
+        try {
+          await set(userRef, autoProfile);
+        } catch (e) {
+          console.warn("Write autoProfile error:", e);
+        }
+        userProfile = autoProfile;
+      } else {
+        userProfile = uSnap.val();
+        if (isAdmin && userProfile.status !== "approved") {
+          try {
+            await update(userRef, { role: "admin", status: "approved" });
+            userProfile.role = "admin";
+            userProfile.status = "approved";
+          } catch (e) {}
+        }
       }
 
-      // 即時監聽整個 platform 節點
-      const platformRef = ref(db, "platform");
-      unsubPlatform = onValue(platformRef, (snapshot) => {
-        const data = snapshot.val() || {};
-        appState.meta = data.meta ? {
-          siteTitle: data.meta.siteTitle || DEFAULT_META.siteTitle,
-          lastSaved: data.meta.lastSaved || "尚未變更",
-          tabs: data.meta.tabs || DEFAULT_META.tabs,
-          columns: data.meta.columns || DEFAULT_META.columns
-        } : JSON.parse(JSON.stringify(DEFAULT_META));
+      if (isAdmin) {
+        await ensureInitialDatabaseStructure();
+      }
 
-        appState.rows = data.rows || { requests: {} };
-        appState.users = data.users || {};
+      // 先以預設結構立即渲染畫面，避免等待或權限問題導致空白
+      refreshDashboardView();
 
-        userProfile = appState.users[user.uid] || {
-          realName: isAdmin ? "最高管理者" : user.email,
-          contact: "",
-          status: isAdmin ? "approved" : "pending"
-        };
-
-        // 更新頂部資訊
-        document.getElementById("siteTitleDisplay").textContent = appState.meta.siteTitle;
-        updateLastSavedUI(appState.meta.lastSaved);
-        document.getElementById("currentUserName").textContent = `${userProfile.realName} (${user.email})`;
-
-        const roleLabel = isAdmin ? "最高管理者 (接案方)" : "發案客戶會員";
-        document.getElementById("currentUserRoleBadge").textContent = isAdmin ? "最高管理者 (全權限接單)" : (userProfile.status === "approved" ? "已審核發案會員" : "待審核會員");
-        document.getElementById("mobileRoleBadge").textContent = roleLabel;
-
-        // 管理者專屬按鈕顯示控制
-        document.getElementById("editSiteTitleBtn").classList.toggle("hidden", !isAdmin);
-        document.getElementById("addCustomTabBtn").classList.toggle("hidden", !isAdmin);
-
-        // 判斷是否通過審核
-        if (!isAdmin && userProfile.status !== "approved") {
-          pendingSec.classList.remove("hidden");
-          dashSec.classList.add("hidden");
-          document.getElementById("pendingUserRealName").textContent = userProfile.realName;
-          document.getElementById("rejectedNotice").classList.toggle("hidden", userProfile.status !== "rejected");
-        } else {
-          pendingSec.classList.add("hidden");
-          dashSec.classList.remove("hidden");
-          renderNavigationTabs();
-          renderActiveTabContent();
+      // 監聽個人帳號狀態
+      listeners.push(onValue(userRef, (snap) => {
+        if (snap.exists()) {
+          userProfile = snap.val();
+          refreshDashboardView();
         }
-      });
+      }, (err) => {
+        console.warn("userRef listener error:", err);
+      }));
+
+      // 監聽 meta（若一般使用者尚未核准或規則受限，仍保留預設標準欄位與分頁）
+      listeners.push(onValue(ref(db, "platform/meta"), (snap) => {
+        const metaVal = snap.val();
+        if (metaVal) {
+          appState.meta = {
+            siteTitle: metaVal.siteTitle || DEFAULT_META.siteTitle,
+            lastSaved: metaVal.lastSaved || "尚未變更",
+            tabs: metaVal.tabs || DEFAULT_META.tabs,
+            columns: {
+              ...DEFAULT_META.columns,
+              ...(metaVal.columns || {})
+            }
+          };
+        }
+        refreshDashboardView();
+      }, (err) => {
+        console.warn("meta listener fallback to default:", err);
+        refreshDashboardView();
+      }));
+
+      // 監聽 requests 案件列
+      listeners.push(onValue(ref(db, "platform/rows/requests"), (snap) => {
+        appState.rows.requests = snap.val() || {};
+        refreshDashboardView();
+      }, (err) => {
+        console.warn("requests rows listener error:", err);
+        appState.rows.requests = {};
+        refreshDashboardView();
+      }));
+
+      // 僅最高管理者監聽全體 rows 與 users
+      if (isAdmin) {
+        listeners.push(onValue(ref(db, "platform/rows"), (snap) => {
+          appState.rows = snap.val() || { requests: {} };
+          refreshDashboardView();
+        }));
+        listeners.push(onValue(ref(db, "platform/users"), (snap) => {
+          appState.users = snap.val() || {};
+          refreshDashboardView();
+        }));
+      }
     });
 
     // ==========================================
@@ -646,10 +735,9 @@
     // 渲染分頁按鈕
     function renderNavigationTabs() {
       const container = document.getElementById("tabsNavContainer");
-      const tabsObj = appState.meta.tabs || {};
+      const tabsObj = appState.meta.tabs || DEFAULT_META.tabs;
       const sortedTabs = Object.values(tabsObj).sort((a, b) => (a.order || 99) - (b.order || 99));
 
-      // 一般會員強制鎖定在 requests 分頁
       if (!isAdmin) {
         activeTabId = "requests";
       } else if (!tabsObj[activeTabId]) {
@@ -660,7 +748,9 @@
         ? sortedTabs
         : sortedTabs.filter(t => t.id === "requests");
 
-      container.innerHTML = visibleTabs.map(tab => {
+      const finalTabs = visibleTabs.length > 0 ? visibleTabs : [DEFAULT_META.tabs.requests];
+
+      container.innerHTML = finalTabs.map(tab => {
         const isActive = tab.id === activeTabId;
         const displayLabel = !isAdmin && tab.id === "requests"
           ? "提出需求案件"
@@ -710,8 +800,7 @@
     // ==========================================
     function renderActiveTabContent() {
       const container = document.getElementById("tabContentArea");
-      const tab = appState.meta.tabs[activeTabId];
-      if (!tab) return;
+      const tab = (appState.meta.tabs && appState.meta.tabs[activeTabId]) || DEFAULT_META.tabs.requests;
 
       if (tab.type === "members" && isAdmin) {
         renderMembersApprovalTab(container, tab);
@@ -726,15 +815,15 @@
     // 7A. 案件需求與資料表分頁
     // ------------------------------------------
     function renderDataTableTab(container, tab) {
-      const tabId = tab.id;
-      const columns = appState.meta.columns[tabId] || [];
+      const tabId = tab.id || "requests";
+      const columns = getColumnsForTab(tabId);
       const rowsMap = (appState.rows && appState.rows[tabId]) || {};
       let rowsList = Object.entries(rowsMap)
         .map(([rowId, rowData]) => ({ id: rowId, ...rowData }))
         .sort((a, b) => (a._order || 0) - (b._order || 0));
 
       // 獨立視角隔離：一般使用者只能看到自己提出的案件需求
-      if (!isAdmin) {
+      if (!isAdmin && currentUser) {
         rowsList = rowsList.filter(r => r._ownerUid === currentUser.uid);
       }
 
@@ -759,32 +848,27 @@
             <!-- 功能按鈕群：最高管理者看得到所有按鍵；一般使用者僅看得到「提出需求案件」按鍵 -->
             <div class="flex flex-wrap items-center gap-2" data-html2canvas-ignore="true">
               ${isAdmin ? `
-                <!-- 一鍵匯入 Excel (僅最高管理者可見) -->
                 <label class="cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5">
                   <i class="fa-solid fa-file-import"></i>
                   <span>匯入 Excel</span>
                   <input type="file" accept=".xlsx,.xls,.csv" onchange="importExcelToTab('${tabId}', event)" class="hidden" />
                 </label>
 
-                <!-- 一鍵匯出 Excel (僅最高管理者可見) -->
                 <button onclick="exportTabToExcel('${tabId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-file-excel"></i>
                   <span>匯出 Excel</span>
                 </button>
 
-                <!-- 專屬高畫質 PNG 匯出 (僅最高管理者可見) -->
                 <button onclick="exportElementToPNG('exportTarget_${tabId}', '${pageDisplayTitle}')" class="bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-image"></i>
                   <span>高畫質 PNG</span>
                 </button>
 
-                <!-- 專屬高畫質 PDF 匯出 (僅最高管理者可見) -->
                 <button onclick="exportElementToPDF('exportTarget_${tabId}', '${pageDisplayTitle}')" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-file-pdf"></i>
                   <span>匯出 PDF</span>
                 </button>
 
-                <!-- 新增欄位 (僅最高管理者可見) -->
                 <button onclick="addColumnToTab('${tabId}')" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
                   <i class="fa-solid fa-table-columns"></i>
                   <span>新增欄位</span>
@@ -837,7 +921,7 @@
                   </tr>
                 ` : rowsList.map((row, idx) => {
                   const statusVal = row.orderStatus || "待接受";
-                  const canEditRow = isAdmin || (tabId === "requests" && row._ownerUid === currentUser.uid && statusVal === "待接受");
+                  const canEditRow = isAdmin || (tabId === "requests" && currentUser && row._ownerUid === currentUser.uid && statusVal === "待接受");
                   return `
                     <tr data-row-id="${row.id}" class="hover:bg-indigo-50/40 transition">
                       ${isAdmin ? `
@@ -848,7 +932,6 @@
                       <td class="py-2.5 px-3 text-center text-xs font-mono text-slate-500">${idx + 1}</td>
                       ${columns.map(col => {
                         const cellVal = row[col.key] ?? "";
-                        // 案件進度狀態欄位：固定支援「待接受」、「進行中」、「已交付」
                         if (col.key === "orderStatus") {
                           if (isAdmin) {
                             const options = ["待接受", "進行中", "已交付"];
@@ -878,7 +961,6 @@
                         }
                       }).join("")}
 
-                      <!-- 僅最高管理者具備「接受案件」與「刪除列別」操作 -->
                       ${isAdmin ? `
                         <td class="py-2.5 px-4 text-right whitespace-nowrap space-x-1" data-html2canvas-ignore="true">
                           ${tabId === "requests" && (statusVal === "待接受" || !row.orderStatus) ? `
@@ -900,7 +982,6 @@
         </div>
       `;
 
-      // 若為管理者，啟用 SortableJS 列別拖曳排序
       if (isAdmin && rowsList.length > 0) {
         const tbody = document.getElementById(`sortableTbody_${tabId}`);
         if (tbody) {
@@ -1029,6 +1110,8 @@
 
     window.submitProposeRequestModal = async function (e) {
       e.preventDefault();
+      if (!currentUser) return showToast("請先登入後再提出需求", "error");
+
       const title = document.getElementById("modalReqTitle").value.trim();
       const category = document.getElementById("modalReqCategory").value;
       const budget = document.getElementById("modalReqBudget").value.trim();
@@ -1039,7 +1122,7 @@
       const existingCount = Object.keys((appState.rows && appState.rows.requests) || {}).length;
       const newReqData = {
         reqCode: `REQ-${Date.now().toString().slice(-5)}`,
-        clientName: userProfile.realName,
+        clientName: (userProfile && userProfile.realName) || currentUser.email,
         clientContact: contact,
         title,
         category,
@@ -1052,14 +1135,19 @@
         _createdAt: formatNow()
       };
 
-      await set(push(ref(db, "platform/rows/requests")), newReqData);
-      await touchLastSaved();
-      closeProposeRequestModal();
-      showToast("需求案件已成功提出（狀態：待接受）！", "success");
+      try {
+        await set(push(ref(db, "platform/rows/requests")), newReqData);
+        await touchLastSaved();
+        closeProposeRequestModal();
+        showToast("需求案件已成功提出（狀態：待接受）！", "success");
+      } catch (err) {
+        console.error(err);
+        showToast("送出失敗，請確認帳號已核准或資料庫權限：" + (err.code || err.message), "error");
+      }
     };
 
     async function addCustomRowDirectly(tabId) {
-      const cols = appState.meta.columns[tabId] || [];
+      const cols = getColumnsForTab(tabId);
       const currentRows = Object.values((appState.rows && appState.rows[tabId]) || {});
       const newRow = {
         _order: currentRows.length + 1,
@@ -1075,7 +1163,6 @@
       showToast("已新增一筆需求案件（狀態：待接受）", "success");
     }
 
-    // 管理者一鍵接受案件（狀態從「待接受」切換為「進行中」）並顯示客戶聯絡資訊
     window.adminAcceptOrder = async function (rowId) {
       if (!isAdmin) return;
       const reqItem = appState.rows.requests?.[rowId];
@@ -1086,21 +1173,24 @@
       showToast("已接受案件，狀態更新為「進行中」", "success");
     };
 
-    // 儲存格即時寫入 Firebase Realtime Database
     window.updateCellValue = async function (tabId, rowId, colKey, newValue) {
-      const col = (appState.meta.columns[tabId] || []).find(c => c.key === colKey);
+      const col = getColumnsForTab(tabId).find(c => c.key === colKey);
       if (colKey === "orderStatus" && !isAdmin) {
         return showToast("僅最高管理者可變更案件進度狀態", "error");
       }
-      await set(ref(db, `platform/rows/${tabId}/${rowId}/${colKey}`), newValue);
-      await touchLastSaved();
-      showToast(`已即時儲存「${col ? col.label : colKey}」`, "success");
+      try {
+        await set(ref(db, `platform/rows/${tabId}/${rowId}/${colKey}`), newValue);
+        await touchLastSaved();
+        showToast(`已即時儲存「${col ? col.label : colKey}」`, "success");
+      } catch (err) {
+        console.error(err);
+        showToast("儲存失敗：" + (err.code || err.message), "error");
+      }
     };
 
-    // 管理者專屬：修改欄位名稱
     window.renameColumn = async function (tabId, colIdx) {
       if (!isAdmin) return showToast("僅最高管理者可更改欄位名稱", "error");
-      const cols = [...(appState.meta.columns[tabId] || [])];
+      const cols = [...getColumnsForTab(tabId)];
       if (!cols[colIdx]) return;
       const newLabel = prompt("請輸入新的欄位名稱：", cols[colIdx].label);
       if (newLabel && newLabel.trim()) {
@@ -1111,12 +1201,11 @@
       }
     };
 
-    // 管理者專屬：新增欄位
     window.addColumnToTab = async function (tabId) {
       if (!isAdmin) return showToast("僅最高管理者可新增欄位", "error");
       const label = prompt("請輸入新欄位名稱：");
       if (!label || !label.trim()) return;
-      const cols = [...(appState.meta.columns[tabId] || [])];
+      const cols = [...getColumnsForTab(tabId)];
       cols.push({
         key: "field_" + Date.now(),
         label: label.trim()
@@ -1126,10 +1215,9 @@
       showToast(`已新增欄位「${label.trim()}」`, "success");
     };
 
-    // 管理者專屬：刪除欄位
     window.deleteColumn = async function (tabId, colIdx) {
       if (!isAdmin) return showToast("僅最高管理者可刪除欄位", "error");
-      const cols = [...(appState.meta.columns[tabId] || [])];
+      const cols = [...getColumnsForTab(tabId)];
       if (cols.length <= 1) return showToast("至少需保留一個欄位", "warning");
       if (!confirm(`確定要刪除欄位「${cols[colIdx].label}」嗎？`)) return;
       cols.splice(colIdx, 1);
@@ -1138,7 +1226,6 @@
       showToast("欄位已刪除", "info");
     };
 
-    // 管理者專屬：刪除列別
     window.deleteRowFromTab = async function (tabId, rowId) {
       if (!isAdmin) return showToast("僅最高管理者具備刪除列別功能", "error");
       if (!confirm("確定要刪除此筆資料列嗎？")) return;
@@ -1148,7 +1235,7 @@
     };
 
     // ------------------------------------------
-    // 7B. 管理者專屬：營收狀況與接單統計分析圖表分頁 (含高畫質 PNG 與 PDF 匯出)
+    // 7B. 管理者專屬：營收狀況與接單統計分析圖表分頁
     // ------------------------------------------
     function renderAnalyticsTab(container, tab) {
       if (!isAdmin) return;
@@ -1373,7 +1460,7 @@
     window.exportTabToExcel = function (tabId) {
       if (!isAdmin) return showToast("僅最高管理者具備匯出 Excel 權限", "error");
       const tab = appState.meta.tabs[tabId];
-      const cols = appState.meta.columns[tabId] || [];
+      const cols = getColumnsForTab(tabId);
       const rowsMap = (appState.rows && appState.rows[tabId]) || {};
       const rowsList = Object.values(rowsMap).sort((a, b) => (a._order || 0) - (b._order || 0));
 
@@ -1436,7 +1523,7 @@
             return;
           }
 
-          const cols = appState.meta.columns[tabId] || [];
+          const cols = getColumnsForTab(tabId);
           const existingCount = Object.keys((appState.rows && appState.rows[tabId]) || {}).length;
           const updates = {};
 
